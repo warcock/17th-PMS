@@ -4,7 +4,7 @@ import gsap from 'gsap'
 import { useDatabase } from '../lib/store'
 import { useAuth } from '../contexts/AuthContext'
 import { PageHeader, SearchInput, EmptyState, Modal, Field, GlideSelect } from '../components/ui'
-import { createPersonnel } from '../lib/actions'
+import { createPersonnel, issuedCallsigns } from '../lib/actions'
 import { can, Personnel } from '../types'
 import { FolderCard, BandRule, badgeCompare } from './PersonnelArchive'
 import { Plus, LayoutGrid, List } from 'lucide-react'
@@ -26,11 +26,10 @@ export default function Cadets() {
     const q = query.toLowerCase()
     const match = (p: Personnel) =>
       !q || `${p.fullName} ${p.callsign} ${p.discord} ${p.position}`.toLowerCase().includes(q)
-    const people = db.personnel.filter((p) => p.kind === 'cadet' && match(p))
-    const gradIds = new Set(db.cadetRecords.filter((c) => c.graduated).map((c) => c.personnelId))
-    const inT = people.filter((p) => !gradIds.has(p.id)).sort(badgeCompare)
-    const grad = people.filter((p) => gradIds.has(p.id)).sort(badgeCompare)
-    return { inTraining: inT, graduated: grad }
+    // graduated cadets flip to kind 'officer' and live in the Cadet Graduates
+    // archive · this wall only tracks cadets still in training
+    const people = db.personnel.filter((p) => p.kind === 'cadet' && p.status !== 'Terminated' && match(p))
+    return { inTraining: [...people].sort(badgeCompare), graduated: [] as Personnel[] }
   }, [db, query])
 
   // GSAP staggered entrance for the folder wall
@@ -46,7 +45,8 @@ export default function Cadets() {
 
   // cadet callsigns are locked to 601–615; issued numbers can't be re-issued
   const callsignOptions = useMemo(() => {
-    const used = new Set((db?.personnel || []).map((p) => p.callsign).filter(Boolean))
+    if (!db) return []
+    const used = issuedCallsigns(db)
     return Array.from({ length: 15 }, (_, i) => {
       const n = String(601 + i)
       const taken = used.has(n)
@@ -111,7 +111,7 @@ export default function Cadets() {
             </div>
             <div className="w-px h-8 bg-line" />
             <div className="text-right">
-              <div className="font-serif text-[22px] font-semibold leading-none">{graduated.length}</div>
+              <div className="font-serif text-[22px] font-semibold leading-none">{db.cadetRecords.filter((c) => c.graduated).length}</div>
               <div className="text-[10px] uppercase tracking-micro text-muted mt-1">graduated</div>
             </div>
             {canManage && <button className="btn-primary" onClick={() => setModalOpen(true)}><Plus size={15} /> Enroll cadet</button>}

@@ -1,15 +1,22 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useModuleTable } from '../lib/moduleDb'
 import { usePermissions } from '../lib/permissions'
 import { useAuth } from '../contexts/AuthContext'
 import { useDatabase } from '../lib/store'
+import { graduateCadet, addCareerEvent } from '../lib/actions'
+import FuseButton from '../components/FuseButton'
 import {
   FtoChecklistTemplateRow, FtoChecklistTemplateItemRow, FtoCadetChecklistRow, FtoChecklistItemRow, FtoReportRow,
 } from '../types/fto'
 import { ReportModal } from './FtoReports'
+import { CadetListRow } from '../components/CadetListRow'
+import { groupFtoTasks, isFtoEvalItem } from '../lib/ftoGroups'
+import { useAutoProvisionChecklists, insertTemplateItems } from '../lib/ftoProvision'
 import { PageHeader, Modal, Field, EmptyState, GlideSelect } from '../components/ui'
 import { formatDate } from '../lib/seed'
-import { Plus, Trash2, Pencil, CheckCircle2, Circle, Lock } from 'lucide-react'
+import { Plus, Trash2, Pencil, Lock, GraduationCap } from 'lucide-react'
+import SpringCheck from '../components/SpringCheck'
 
 export default function FtoChecklists() {
   const templates = useModuleTable<FtoChecklistTemplateRow>('fto_checklist_templates')
@@ -17,7 +24,7 @@ export default function FtoChecklists() {
   const checklists = useModuleTable<FtoCadetChecklistRow>('fto_cadet_checklists')
   const items = useModuleTable<FtoChecklistItemRow>('fto_checklist_items')
   const reports = useModuleTable<FtoReportRow>('fto_reports')
-  const { db } = useDatabase()
+  const { db, mutate } = useDatabase()
   const { can } = usePermissions()
   const { personnelId, role, userProfile } = useAuth()
 
@@ -26,19 +33,48 @@ export default function FtoChecklists() {
   const canAdminTemplates = can('settings.manage')
 
   const [selectedCadet, setSelectedCadet] = useState<string>('')
+  const [cadetQuery, setCadetQuery] = useState('')
+  const [searchParams] = useSearchParams()
   const [editingTemplate, setEditingTemplate] = useState<FtoChecklistTemplateRow | 'new' | null>(null)
   const [warnOpen, setWarnOpen] = useState(false)
   const [needReportOpen, setNeedReportOpen] = useState(false)
   const [reportOpen, setReportOpen] = useState(false)
+  const [retryOpen, setRetryOpen] = useState(false)
+  const [retryItems, setRetryItems] = useState('')
   const [sessionReportId, setSessionReportId] = useState<string>('')
   // checklist toggles made inside the new-report modal before the report exists
   const [reportPending, setReportPending] = useState<Record<string, boolean>>({})
 
-  const cadets = useMemo(
-    () => db?.personnel.filter((p) => p.kind === 'cadet') ?? [],
-    [db]
-  )
+  // active cadets + graduated ex-cadets (their training files stay viewable)
+  // · sorted in-training first, then alphabetically
+  const cadets = useMemo(() => {
+    if (!db) return []
+    const gradIds = new Set(db.cadetRecords.filter((c) => c.graduated).map((c) => c.personnelId))
+    return db.personnel
+      .filter((p) => p.kind === 'cadet' || gradIds.has(p.id))
+      .sort((a, b) => Number(gradIds.has(a.id)) - Number(gradIds.has(b.id)) || a.fullName.localeCompare(b.fullName))
+  }, [db])
+
+  // search + split into in-training / graduated groups for the picker panel
+  const cadetGroups = useMemo(() => {
+    const q = cadetQuery.trim().toLowerCase()
+    const gradIds = new Set((db?.cadetRecords || []).filter((c) => c.graduated).map((c) => c.personnelId))
+    const match = (p: (typeof cadets)[number]) =>
+      !q || p.fullName.toLowerCase().includes(q) ||
+      (p.callsign || '').toLowerCase().includes(q) ||
+      (p.rank || '').toLowerCase().includes(q)
+    const active = cadets.filter((p) => !gradIds.has(p.id) && match(p))
+    const grads = cadets.filter((p) => gradIds.has(p.id) && match(p))
+    return { active, grads }
+  }, [cadets, cadetQuery, db])
+
+  // deep link: /fto-checklists?cadet=<id> preselects a cadet (e.g. from a dossier)
+  useEffect(() => {
+    const cid = searchParams.get('cadet')
+    if (cid && cadets.some((c) => c.id === cid)) { setSelectedCadet(cid); setSessionReportId('') }
+  }, [cadets, searchParams])
   const cadetChecklist = checklists.rows.find((c) => c.cadet_id === selectedCadet) ?? null
+  const cadetGraduated = !!db?.cadetRecords.find((c) => c.personnelId === selectedCadet)?.graduated
   const checklistItems = items.rows
     .filter((i) => i.checklist_id === cadetChecklist?.id)
     .sort((a, b) => a.sort - b.sort)
@@ -50,46 +86,27 @@ export default function FtoChecklists() {
     () => reports.rows.filter((r) => r.cadet_id === selectedCadet).sort((a, b) => b.report_date.localeCompare(a.report_date)),
     [reports.rows, selectedCadet]
   )
+  // session reports must be filed by you, today — older/other-FTO reports
+  // can't be used to check items off
+  const today = new Date().toISOString().slice(0, 10)
+  const sessionReports = useMemo(
+    () => cadetReports.filter((r) => r.fto_id === personnelId && r.report_date === today),
+    [cadetReports, personnelId, today]
+  )
   const reportLabel = (rid: string | null | undefined) => {
     const r = reports.rows.find((x) => x.id === rid)
     return r ? `${r.session_label || 'Report'} · ${formatDate(r.report_date)}` : null
   }
 
   // split checklist into training tasks vs final ride-along eval entries
-  const isEvalItem = (i: FtoChecklistItemRow) => /^final ride/i.test(i.label.trim())
-  const taskItems = checklistItems.filter((i) => !isEvalItem(i))
-  const evalItems = checklistItems.filter(isEvalItem)
+  const taskItems = checklistItems.filter((i) => !isFtoEvalItem(i))
+  const evalItems = checklistItems.filter(isFtoEvalItem)
   const done = taskItems.filter((i) => i.completed).length
   const pct = taskItems.length ? Math.round((done / taskItems.length) * 100) : 0
   const allTasksDone = taskItems.length > 0 && taskItems.every((i) => i.completed)
 
   // group tasks into labeled sections, preserving template order
-  const taskGroups = useMemo(() => {
-    const defs: [RegExp, string][] = [
-      [/^mdt/i, 'MDT Usage'],
-      [/shadow ride/i, 'Shadow Ride Alongs'],
-      [/incident report/i, 'Incident Reports'],
-      [/^use of force/i, 'Use of Force'],
-      [/^10-80|^pit/i, '10-80 & PIT'],
-      [/^10-70/i, '10-70 Foot Pursuits'],
-      [/^10-11/i, '10-11 Traffic Stops'],
-      [/robbery|heist|hostage/i, 'Robbery / Heist / Hostage'],
-      [/lawyer|bail|warrant/i, 'Legal Procedures'],
-      [/8 hours|4 days/i, 'Duty Requirements'],
-      [/radio/i, 'Radio Discipline'],
-      [/miranda/i, 'Miranda Rights'],
-      [/personality|professionalism/i, 'Professionalism'],
-    ]
-    const map = new Map<string, { label: string; items: FtoChecklistItemRow[] }>()
-    for (const item of taskItems) {
-      const def = defs.find(([re]) => re.test(item.label))
-      const key = def ? def[1] : 'Other'
-      const g = map.get(key) || { label: key, items: [] as FtoChecklistItemRow[] }
-      g.items.push(item)
-      map.set(key, g)
-    }
-    return [...map.values()]
-  }, [checklistItems])
+  const taskGroups = useMemo(() => groupFtoTasks(taskItems), [taskItems])
 
   // ride-along scoring: 4 categories /10, 70% (28/40) to pass
   const evalTotal = evalItems.reduce((s, i) => s + (typeof i.score === 'number' ? i.score : 0), 0)
@@ -129,21 +146,57 @@ export default function FtoChecklists() {
     } as any)
   }
 
-  const createChecklistFromTemplate = async (templateId: string) => {
-    if (!selectedCadet) return
-    const tplItems = templateItems.rows.filter((i) => i.template_id === templateId).sort((a, b) => a.sort - b.sort)
-    const cl = await checklists.insert({
-      cadet_id: selectedCadet, template_id: templateId,
-      assigned_fto_id: personnelId, status: 'in_progress',
-      created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
-    } as any)
-    for (const [i, ti] of tplItems.entries()) {
+  // ─── graduation outcomes · gated on the final ride-along result ──────────
+  const graduateSelected = async () => {
+    mutate((d) => graduateCadet(d, selectedCadet, 'Officer'),
+      { actor: userProfile?.display_name || 'System', action: 'cadet.graduate', entity: 'personnel', entityId: selectedCadet, summary: `Graduated cadet to officer` })
+    await checklists.update(cadetChecklist!.id, { status: 'completed', updated_at: new Date().toISOString() } as any)
+  }
+
+  const failRideAlong = async () => {
+    const actor = userProfile?.display_name || 'FTO'
+    mutate((d) => addCareerEvent(d, selectedCadet, 'academy_failed', today,
+      'Final ride-along failed', `Final ride-along evaluation failed · ${evalTotal}/40 (28 required to pass).`, actor),
+      { actor, action: 'cadet.ridealong_fail', entity: 'personnel', entityId: selectedCadet, summary: `Final ride-along failed for cadet (${evalTotal}/40)` })
+    await checklists.update(cadetChecklist!.id, { status: 'failed', updated_at: new Date().toISOString() } as any)
+  }
+
+  // retry · appends remediation tasks and clears the eval scores so the
+  // ride-along re-locks until the new tasks are done and re-scored
+  const grantRetry = async () => {
+    const labels = retryItems.split('\n').map((s) => s.trim()).filter(Boolean)
+    if (labels.length === 0 || !cadetChecklist) return
+    const maxSort = Math.max(0, ...checklistItems.map((i) => i.sort))
+    for (const [i, label] of labels.entries()) {
       await items.insert({
-        checklist_id: cl.id, label: ti.label, sort: ti.sort || i,
+        checklist_id: cadetChecklist.id, label, sort: maxSort + i + 1,
         completed: false, completed_on: null, completed_by: '', comments: '', eval_notes: '',
       } as any)
     }
+    for (const ev of evalItems) {
+      await items.update(ev.id, {
+        score: null, completed: false, completed_on: null, completed_by: '',
+      } as any)
+    }
+    await checklists.update(cadetChecklist.id, { status: 'in_progress', updated_at: new Date().toISOString() } as any)
+    setRetryOpen(false)
+    setRetryItems('')
   }
+
+  const createChecklistFromTemplate = async (templateId: string, cadetId = selectedCadet) => {
+    if (!cadetId) return
+    const cl = await checklists.insert({
+      cadet_id: cadetId, template_id: templateId,
+      assigned_fto_id: personnelId, status: 'in_progress',
+      created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+    } as any)
+    await insertTemplateItems(items, templateItems.rows, cl.id, templateId)
+  }
+
+  // auto-provision · every cadet gets the default checklist without manual setup
+  useAutoProvisionChecklists({
+    canManage, personnelId, cadets, templates, templateItems, checklists, items,
+  })
 
   if (!canView) {
     return (
@@ -163,37 +216,53 @@ export default function FtoChecklists() {
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
-        {/* cadet selector */}
+        {/* cadet selector · searchable grouped list */}
         <div className="lg:col-span-1">
-          <div className="eyebrow mb-3">Cadets</div>
-          <div className="card divide-y divide-lineSoft/60 max-h-[560px] overflow-y-auto">
-            {cadets.map((c) => {
-              const cl = checklists.rows.find((x) => x.cadet_id === c.id)
-              const cnt = cl ? items.rows.filter((i) => i.checklist_id === cl.id && i.completed).length : 0
-              const tot = cl ? items.rows.filter((i) => i.checklist_id === cl.id).length : 0
-              return (
-                <button
-                  key={c.id}
-                  onClick={() => setSelectedCadet(c.id)}
-                  className={`w-full text-left px-4 py-3 flex items-center gap-3 transition-colors ${selectedCadet === c.id ? 'bg-accentSoft/60' : 'hover:bg-ivory/50'}`}
-                >
-                  <div className="w-8 h-8 rounded-full bg-navyDeep text-cream text-[11px] font-bold flex items-center justify-center shrink-0">
-                    {c.fullName.split(' ').map((n) => n[0]).slice(0, 2).join('')}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[13px] font-semibold text-ink truncate">{c.fullName}</div>
-                    <div className="text-[11px] text-muted">
-                      {cl ? `${cnt}/${tot} tasks` : 'No checklist'}
+          <div className="lg:sticky lg:top-4">
+            <div className="flex items-center justify-between mb-3">
+              <div className="eyebrow">Personnel</div>
+              <span className="text-[11px] text-muted">{cadetGroups.active.length + cadetGroups.grads.length} cadets</span>
+            </div>
+            <input
+              className="input mb-3"
+              placeholder="Search name, callsign, rank…"
+              value={cadetQuery}
+              onChange={(e) => setCadetQuery(e.target.value)}
+            />
+            {cadets.length === 0 ? (
+              <div className="text-[13px] text-muted px-1">No cadets on record.</div>
+            ) : cadetGroups.active.length + cadetGroups.grads.length === 0 ? (
+              <div className="text-[13px] text-muted px-1">No cadets match “{cadetQuery}”.</div>
+            ) : (
+              <div data-lenis-prevent className="space-y-4 max-h-[70vh] overflow-y-auto pr-1 overscroll-contain">
+                {([
+                  ['In training', cadetGroups.active],
+                  ['Graduated', cadetGroups.grads],
+                ] as const).map(([label, list]) => list.length === 0 ? null : (
+                  <div key={label}>
+                    <div className="text-[10px] font-semibold uppercase tracking-micro text-muted px-1 mb-1.5">
+                      {label} · {list.length}
+                    </div>
+                    <div className="space-y-2">
+                      {list.map((c) => {
+                        const cl = checklists.rows.find((x) => x.cadet_id === c.id)
+                        const its = cl ? items.rows.filter((i) => i.checklist_id === cl.id && !isFtoEvalItem(i)) : []
+                        const cnt = its.filter((i) => i.completed).length
+                        return (
+                          <CadetListRow
+                            key={c.id}
+                            p={c}
+                            meta={cl ? `${cnt}/${its.length} tasks` : 'No checklist'}
+                            selected={selectedCadet === c.id}
+                            onSelect={() => { setSelectedCadet(c.id); setSessionReportId(''); setReportPending({}) }}
+                          />
+                        )
+                      })}
                     </div>
                   </div>
-                  {cl && (
-                    <span className={`chip ${cl.status === 'completed' ? 'bg-sage/15 text-sage' : 'bg-amber/15 text-amber'} border border-black/5`}>
-                      {cl.status === 'completed' ? 'Done' : `${pctFor(cl.id)}%`}
-                    </span>
-                  )}
-                </button>
-              )
-            })}
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
@@ -237,13 +306,17 @@ export default function FtoChecklists() {
                   {db?.personnel.find((x) => x.id === selectedCadet)?.fullName} · {done}/{taskItems.length} tasks complete ({pct}%)
                 </div>
                 <div className="flex items-center gap-2">
-                  {canManage && cadetChecklist.status !== 'completed' && taskItems.length > 0 && done === taskItems.length && evalScored === evalItems.length && (
+                  {canManage && cadetChecklist.status === 'in_progress' && taskItems.length > 0 && done === taskItems.length && evalScored === evalItems.length && (
                     <button className="btn-ghost btn-sm" onClick={() => checklists.update(cadetChecklist.id, { status: 'completed', updated_at: new Date().toISOString() } as any)}>
                       Mark checklist complete
                     </button>
                   )}
-                  <span className={`chip ${cadetChecklist.status === 'completed' ? 'bg-sage/15 text-sage' : 'bg-amber/15 text-amber'} border border-black/5`}>
-                    {cadetChecklist.status === 'completed' ? 'Completed' : 'In progress'}
+                  <span className={`chip border border-black/5 ${
+                    cadetChecklist.status === 'completed' ? 'bg-sage/15 text-sage'
+                    : cadetChecklist.status === 'failed' ? 'bg-brick/15 text-brick'
+                    : 'bg-amber/15 text-amber'
+                  }`}>
+                    {cadetChecklist.status === 'completed' ? 'Completed' : cadetChecklist.status === 'failed' ? 'Failed' : 'In progress'}
                   </span>
                 </div>
               </div>
@@ -261,7 +334,7 @@ export default function FtoChecklists() {
                     className="w-80"
                     options={[
                       { value: '', label: '· Select report for this session ·' },
-                      ...cadetReports.map((r) => ({
+                      ...sessionReports.map((r) => ({
                         value: r.id,
                         label: `${r.session_label || 'Report'} · ${formatDate(r.report_date)} · ${personName(r.fto_id)}`,
                       })),
@@ -273,7 +346,11 @@ export default function FtoChecklists() {
                     <Plus size={12} /> New report
                   </button>
                   {!sessionReportId && (
-                    <span className="text-[11.5px] text-amber">Select or file a report before checking items off.</span>
+                    <span className="text-[11.5px] text-amber">
+                      {sessionReports.length === 0
+                        ? 'No report of yours from today · file one to start checking items off.'
+                        : 'Select today\'s report before checking items off.'}
+                    </span>
                   )}
                 </div>
               )}
@@ -341,6 +418,62 @@ export default function FtoChecklists() {
                   </>
                 )}
               </div>
+
+              {/* graduation · appears once the ride-along is fully scored */}
+              {canManage && !cadetGraduated && cadetChecklist.status !== 'failed' && evalPass !== null && (
+                <div className="mt-4 rounded-md border border-line bg-surface p-4">
+                  {evalPass ? (
+                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                      <div>
+                        <div className="text-[13px] font-semibold text-ink">Ride-along passed · {evalTotal}/40</div>
+                        <div className="text-[12px] text-muted">This cadet is eligible to commission as an officer.</div>
+                      </div>
+                      <FuseButton
+                        size="sm"
+                        radius={8}
+                        label="Graduate cadet"
+                        doneLabel="Graduated"
+                        undoLabel="Undo"
+                        icon={<GraduationCap size={14} />}
+                        color="rgb(var(--c-cream))"
+                        background="rgb(var(--c-navy))"
+                        fuseColor="rgb(var(--c-cream))"
+                        fuse="bottom"
+                        fuseThickness={2}
+                        undoWindow={2500}
+                        commitOn="fuseEnd"
+                        onCommit={graduateSelected}
+                      />
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                      <div>
+                        <div className="text-[13px] font-semibold text-brick">Ride-along not passed · {evalTotal}/40</div>
+                        <div className="text-[12px] text-muted">28/40 required. Mark the cadet as failed, or grant a retry with additional training items.</div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button className="btn-ghost btn-sm" onClick={() => setRetryOpen(true)}>Retry + add items</button>
+                        <FuseButton
+                          size="sm"
+                          radius={8}
+                          label="Mark failed"
+                          doneLabel="Failed"
+                          undoLabel="Undo"
+                          icon={<GraduationCap size={14} />}
+                          color="rgb(var(--c-cream))"
+                          background="rgb(var(--c-brick))"
+                          fuseColor="rgb(var(--c-cream))"
+                          fuse="bottom"
+                          fuseThickness={2}
+                          undoWindow={2500}
+                          commitOn="fuseEnd"
+                          onCommit={failRideAlong}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
               <p className="text-[11px] text-muted mt-2">FTO: {personName(cadetChecklist.assigned_fto_id)}</p>
             </div>
           )}
@@ -383,6 +516,31 @@ export default function FtoChecklists() {
         <div className="flex justify-end gap-2 mt-5">
           <button className="btn-ghost" onClick={() => setNeedReportOpen(false)}>Cancel</button>
           <button className="btn-primary" onClick={() => { setNeedReportOpen(false); setReportOpen(true) }}>File report</button>
+        </div>
+      </Modal>
+
+      {/* retry · additional remediation items + eval reset */}
+      <Modal open={retryOpen} onClose={() => setRetryOpen(false)} title="Grant ride-along retry">
+        <div className="space-y-4">
+          <p className="text-[13px] text-inkSoft leading-relaxed">
+            Add remediation training items for this cadet — one per line. They are appended to the checklist,
+            and the final ride-along scores are cleared so the evaluation re-locks until the new items are
+            completed and re-scored.
+          </p>
+          <Field label="Additional checklist items">
+            <textarea
+              className="input min-h-[120px] resize-y"
+              placeholder={'e.g.\nRemedial traffic-stop ride-along\nUse-of-force refresher scenario'}
+              value={retryItems}
+              onChange={(e) => setRetryItems(e.target.value)}
+            />
+          </Field>
+          <div className="flex justify-end gap-2">
+            <button className="btn-ghost" onClick={() => setRetryOpen(false)}>Cancel</button>
+            <button className="btn-primary" onClick={grantRetry} disabled={!retryItems.trim()}>
+              Add items & reset eval
+            </button>
+          </div>
         </div>
       </Modal>
 
@@ -455,11 +613,6 @@ export default function FtoChecklists() {
     </div>
   )
 
-  function pctFor(clId: string) {
-    const its = items.rows.filter((i) => i.checklist_id === clId)
-    if (!its.length) return 0
-    return Math.round((its.filter((i) => i.completed).length / its.length) * 100)
-  }
 }
 
 function ChecklistItemRow({ item, canManage, ftoName, reportName, onToggle, onSave }: {
@@ -475,19 +628,24 @@ function ChecklistItemRow({ item, canManage, ftoName, reportName, onToggle, onSa
   const [evalNotes, setEvalNotes] = useState(item.eval_notes)
 
   return (
-    <div className="rounded-xl border border-lineSoft/70 bg-ivory/40 px-4 py-3 flex items-start gap-3">
-      <button
-        onClick={canManage ? onToggle : undefined}
-        disabled={!canManage}
-        className={`mt-0.5 shrink-0 ${canManage ? 'cursor-pointer' : 'cursor-default'}`}
-        title={canManage ? 'Toggle completion' : ''}
-      >
-        {item.completed
-          ? <CheckCircle2 size={18} className="text-sage" />
-          : <Circle size={18} className="text-muted/50" />}
-      </button>
-      <div className="flex-1 min-w-0">
-        <div className={`text-[13.5px] font-medium ${item.completed ? 'text-muted line-through' : 'text-ink'}`}>{item.label}</div>
+    <div
+      className={`rounded-xl border border-lineSoft/70 bg-ivory/40 px-4 py-2 transition-colors ${canManage && !editing ? 'hover:bg-ivory/70' : ''}`}
+    >
+      <SpringCheck
+        label={item.label}
+        checked={!!item.completed}
+        onChange={canManage && !editing ? onToggle : undefined}
+        disabled={editing}
+        className={canManage ? '' : 'pointer-events-none'}
+        color="rgb(var(--c-ink))"
+        fillColor="rgb(var(--c-sage))"
+        checkColor="rgb(var(--c-surface))"
+        boxSize={18}
+        boxRadius={5}
+        fontSize={13}
+        doneOpacity={0.5}
+      />
+      <div className="flex-1 min-w-0 pl-7">
         {item.completed && (
           <div className="text-[11.5px] text-muted mt-0.5">
             Completed {item.completed_on ? formatDate(item.completed_on) : ''}{ftoName ? ` · ${ftoName}` : ''}{reportName ? ` · ${reportName}` : ''}
@@ -511,7 +669,10 @@ function ChecklistItemRow({ item, canManage, ftoName, reportName, onToggle, onSa
         )}
       </div>
       {canManage && !editing && (
-        <button className="btn-ghost btn-sm shrink-0" onClick={() => setEditing(true)}><Pencil size={12} /></button>
+        <button
+          className="btn-ghost btn-sm shrink-0"
+          onClick={(e) => { e.stopPropagation(); setEditing(true) }}
+        ><Pencil size={12} /></button>
       )}
     </div>
   )

@@ -1,60 +1,56 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { useModuleTable } from '../lib/moduleDb'
 import { usePermissions } from '../lib/permissions'
 import { useAuth } from '../contexts/AuthContext'
 import { useDatabase } from '../lib/store'
 import {
-  ApplicationRow, ApplicationInterviewRow, ApplicationReviewRow,
+  ApplicationRow,
   ApplicantRestrictionRow, APPLICATION_STATUS_LABELS, ApplicationStatus,
   restrictionEligibleOn, restrictionStatus, RESTRICTION_DAYS,
+  TraineeQueueRow, applicantDisplayName, orderedApplicationResponses,
+  applicationResponseFlag, APPLICATION_QUESTION_NUMBERS,
 } from '../types/recruitment'
-import { Modal, Field, EmptyState, StatusChip, DefRow, GlideSelect } from '../components/ui'
+import { Modal, Field, EmptyState, StatusChip, DefRow } from '../components/ui'
 import { formatDate } from '../lib/seed'
 import { useToast } from '../lib/toast'
 import FuseButton from '../components/FuseButton'
+import SpringCheck from '../components/SpringCheck'
 import { addCareerEvent } from '../lib/actions'
 import {
-  ArrowLeft, UserCheck, CalendarClock, MessageSquareQuote,
-  GraduationCap, Ban, CheckCircle2, Clock,
+  ArrowLeft, UserCheck, GraduationCap, Ban, CheckCircle2, Clock,
 } from 'lucide-react'
 
-const OPEN_STATUSES: ApplicationStatus[] = ['submitted', 'under_review', 'awaiting_interview', 'interview_scheduled', 'interview_completed']
+const OPEN_STATUSES: ApplicationStatus[] = ['pending_review', 'accepted', 'interviewee']
 
 export default function ApplicationDossier() {
   const { id } = useParams()
   const navigate = useNavigate()
   const { db, mutate } = useDatabase()
   const { can } = usePermissions()
-  const { userProfile } = useAuth()
+  const { userProfile, personnelId } = useAuth()
 
   const apps = useModuleTable<ApplicationRow>('applications')
-  const interviews = useModuleTable<ApplicationInterviewRow>('application_interviews')
-  const reviews = useModuleTable<ApplicationReviewRow>('application_reviews')
   const restrictions = useModuleTable<ApplicantRestrictionRow>('applicant_restrictions')
+  const traineeQueue = useModuleTable<TraineeQueueRow>('trainee_queue')
 
-  const [tab, setTab] = useState<'overview' | 'interviews' | 'reviews'>('overview')
-  const [interviewModal, setInterviewModal] = useState<'new' | ApplicationInterviewRow | null>(null)
-  const [reviewModal, setReviewModal] = useState(false)
-  const [decisionModal, setDecisionModal] = useState<'accept' | 'deny' | null>(null)
-  const [statusPick, setStatusPick] = useState('')
+  const [decisionModal, setDecisionModal] = useState<'accept_app' | 'deny_app' | 'pass' | 'fail' | null>(null)
   const flash = useToast()
 
   const app = apps.rows.find((a) => a.id === id)
-  const appInterviews = interviews.rows.filter((i) => i.application_id === id)
-    .sort((a, b) => (b.scheduled_at || b.created_at).localeCompare(a.scheduled_at || a.created_at))
-  const appReviews = reviews.rows.filter((r) => r.application_id === id)
-    .sort((a, b) => b.created_at.localeCompare(a.created_at))
   const appRestriction = restrictions.rows.find((r) => r.application_id === id || (app?.discord_id && r.discord_id === app.discord_id))
 
   const canReview = can('applications.review')
   const canManage = can('applications.manage')
   const canEdit = canReview || canManage
   const isOpen = app ? OPEN_STATUSES.includes(app.status) : false
-  const interviewer = app?.assigned_interviewer ? db?.personnel.find((x) => x.id === app.assigned_interviewer) : null
   const cadet = app?.cadet_id ? db?.personnel.find((x) => x.id === app.cadet_id) : null
 
-  const officers = useMemo(() => db?.personnel.filter((x) => x.kind === 'officer' && x.status === 'Active') ?? [], [db])
+  // signature for applicant-facing messages · reviewing officer's rank, name
+  // and callsign (badge) — falls back to display name when unlinked
+  const reviewer = personnelId ? db?.personnel.find((p) => p.id === personnelId) : null
+  const signature = [reviewer?.rank, userProfile?.display_name || 'Staff', reviewer?.callsign ? `#${reviewer.callsign}` : '']
+    .filter(Boolean).join(', ')
 
   const saveStatus = async (status: ApplicationStatus) => {
     if (!app) return
@@ -62,29 +58,86 @@ export default function ApplicationDossier() {
     flash(`Status updated to ${APPLICATION_STATUS_LABELS[status]}.`)
   }
 
-  const assignInterviewer = async (pid: string) => {
+  const stampDecision = (status: ApplicationStatus, decision: string, name: string, now: string) => ({
+    status,
+    final_decision: decision,
+    decided_by: name,
+    decided_at: now,
+    updated_at: now,
+  })
+
+  // stage 1 · application review — accept keeps them in the pipeline pending
+  // interview; deny is final for this application but carries NO blacklist
+  const acceptApplication = async (note: string) => {
     if (!app) return
-    await apps.update(app.id, { assigned_interviewer: pid, updated_at: new Date().toISOString() })
-    flash('Interviewer assigned.')
+    const name = userProfile?.display_name || 'Staff'
+    const now = new Date().toISOString()
+    await apps.update(app.id, stampDecision('accepted', note || 'Accepted · pending interview', name, now))
+    setDecisionModal(null)
+    flash(`${applicantDisplayName(app)} accepted · pending interview.`)
   }
 
-  const deny = async (reason: string) => {
+  const denyApplication = async (reason: string) => {
     if (!app) return
+    const name = userProfile?.display_name || 'Staff'
+    const now = new Date().toISOString()
+    await apps.update(app.id, stampDecision('denied', reason, name, now))
+    setDecisionModal(null)
+    flash('Application denied · applicant may reapply at any time.')
+  }
+
+  // stage 3 · interview outcome — pass converts to trainee; fail blacklists
+  // the applicant from reapplying for RESTRICTION_DAYS days
+  const passInterview = async (notes: string) => {
+    if (!app || !db) return
+    const name = userProfile?.display_name || 'Staff'
+    const today = new Date().toISOString().slice(0, 10)
+    const now = new Date().toISOString()
+    const traineeId = `trn-${Date.now().toString(36)}`
+    // pipeline: passed interviewee becomes a TRAINEE (queue) first ·
+    // they convert to cadet once the trainee list marks training completed
+    mutate((d) => {
+      d.personnel.push({
+        id: traineeId, kind: 'trainee', callsign: '', fullName: applicantDisplayName(app),
+        rank: 'Trainee', position: 'Trainee', joinDate: today, status: 'Active',
+        discord: app.discord_username ? `@${app.discord_username}` : '',
+        email: '', phone: '', supervisorId: null,
+        notes: `Passed interview for application ${app.id.slice(0, 8)} · awaiting field training.`,
+        sourceNotes: 'Recruitment conversion',
+        createdAt: now, updatedAt: now,
+      })
+      addCareerEvent(d, traineeId, 'other', today, 'Passed interview · trainee',
+        `Passed interview for application ${app.id.slice(0, 8)} · queued for field training.`,
+        name, { authority: name })
+    }, { actor: name, action: 'application.pass_interview', entity: 'applications', entityId: app.id, summary: `Passed ${applicantDisplayName(app)} interview → trainee list` })
+    await traineeQueue.insert({
+      personnel_id: traineeId, status: 'waiting', added_at: now,
+      timezone: app.timezone || '', availability: '',
+      notes: `Application ${app.id.slice(0, 8)}`,
+      assigned_fto_id: null, started_at: null, completed_at: null,
+      created_by: null, created_at: now, updated_at: now,
+    } as any)
+    await apps.update(app.id, {
+      ...stampDecision('trainee', notes.trim() || 'Passed interview · moved to trainee list', name, now),
+      cadet_id: traineeId,
+    })
+    setDecisionModal(null)
+    flash(`${applicantDisplayName(app)} passed · added to the trainee list.`)
+    navigate(`/personnel/${traineeId}`)
+  }
+
+  const failInterview = async (reason: string) => {
+    if (!app) return
+    const name = userProfile?.display_name || 'Staff'
     const now = new Date()
     const deniedOn = now.toISOString().slice(0, 10)
-    const name = userProfile?.display_name || 'Staff'
-    // 1. mark application denied
-    await apps.update(app.id, {
-      status: 'denied',
-      final_decision: reason,
-      decided_by: name,
-      decided_at: now.toISOString(),
-      updated_at: now.toISOString(),
-    })
-    // 2. create the 14-day reapplication restriction
+    const iso = now.toISOString()
+    // 1. mark application blacklisted
+    await apps.update(app.id, stampDecision('blacklisted', reason, name, iso))
+    // 2. create the 14-day reapplication restriction (the blacklist)
     await restrictions.insert({
       application_id: app.id,
-      applicant_name: app.applicant_name,
+      applicant_name: applicantDisplayName(app),
       discord_id: app.discord_id,
       denied_on: deniedOn,
       reason,
@@ -92,44 +145,10 @@ export default function ApplicationDossier() {
       eligible_on: restrictionEligibleOn(deniedOn),
       active: true,
       notes: '',
-      created_at: now.toISOString(),
+      created_at: iso,
     })
     setDecisionModal(null)
-    flash(`Application denied · ${RESTRICTION_DAYS}-day reapplication restriction recorded.`)
-  }
-
-  const accept = async () => {
-    if (!app || !db) return
-    const name = userProfile?.display_name || 'Staff'
-    const today = new Date().toISOString().slice(0, 10)
-    const cadetId = `cad-${Date.now().toString(36)}`
-    // create the cadet record + personnel file + opening history event
-    mutate((d) => {
-      d.personnel.push({
-        id: cadetId, kind: 'cadet', callsign: '', fullName: app.applicant_name,
-        rank: 'Cadet', position: 'Cadet', joinDate: today, status: 'Active',
-        discord: app.discord_username ? `@${app.discord_username}` : '',
-        email: '', phone: '', supervisorId: null,
-        notes: `Converted from application ${app.id.slice(0, 8)}.`,
-        sourceNotes: 'Recruitment conversion',
-        createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
-      })
-      d.cadetRecords.push({
-        id: `cr-${Date.now().toString(36)}`, personnelId: cadetId, ftoId: null,
-        startedOn: today, progress: 0, graduationDate: null, graduated: false,
-      })
-      addCareerEvent(d, cadetId, 'academy_enrollment', today, 'Enrolled in cadet program',
-        `Accepted from application ${app.id.slice(0, 8)}${app.assigned_interviewer ? ` · interviewer ${interviewer?.fullName || app.assigned_interviewer}` : ''}.`,
-        name, { authority: name })
-    }, { actor: name, action: 'application.accept', entity: 'applications', entityId: app.id, summary: `Converted ${app.applicant_name} to cadet ${cadetId}` })
-    await apps.update(app.id, {
-      status: 'accepted', cadet_id: cadetId, decided_by: name,
-      decided_at: new Date().toISOString(), final_decision: 'Accepted · converted to cadet',
-      updated_at: new Date().toISOString(),
-    })
-    setDecisionModal(null)
-    flash(`${app.applicant_name} converted to cadet ${cadetId}.`)
-    navigate(`/personnel/${cadetId}`)
+    flash(`Interview failed · ${RESTRICTION_DAYS}-day reapplication blacklist recorded.`)
   }
 
   if (apps.loading) return <div className="text-[13px] text-muted py-16 text-center">Loading application…</div>
@@ -137,7 +156,7 @@ export default function ApplicationDossier() {
     return <EmptyState title="Application not found" sub="This application does not exist." action={<Link to="/applications" className="btn-primary">Back to applications</Link>} />
   }
 
-  const responses = Object.entries(app.responses || {}).filter(([, v]) => v)
+  const responses = orderedApplicationResponses(app.responses)
 
   return (
     <div className="max-w-4xl">
@@ -148,7 +167,7 @@ export default function ApplicationDossier() {
         <div className="flex items-start justify-between gap-4 flex-wrap">
           <div>
             <div className="eyebrow mb-1">Applicant dossier</div>
-            <h1 className="font-serif text-[28px] font-semibold tracking-tight">{app.applicant_name}</h1>
+            <h1 className="font-serif text-[28px] font-semibold tracking-tight">{applicantDisplayName(app)}</h1>
             <div className="flex items-center gap-3 mt-2 text-[13px] text-muted flex-wrap">
               {app.discord_username && <span className="font-mono">@{app.discord_username}</span>}
               {app.discord_id && <span className="font-mono text-[11px]">ID {app.discord_id}</span>}
@@ -166,184 +185,90 @@ export default function ApplicationDossier() {
         {/* workflow bar */}
         {canEdit && isOpen && (
           <div className="mt-5 pt-4 border-t border-lineSoft flex flex-wrap items-center gap-3">
-            <Field label="Set status">
-              <GlideSelect
-                className="w-52"
-                options={Object.entries(APPLICATION_STATUS_LABELS).map(([k, v]) => ({ value: k, label: v }))}
-                value={statusPick || app.status}
-                onChange={(v) => { setStatusPick(v); void saveStatus(v as ApplicationStatus) }}
-              />
-            </Field>
-            <Field label="Interviewer">
-              <GlideSelect
-                className="w-52"
-                searchable
-                options={[{ value: '', label: '· Unassigned ·' }, ...officers.map((o) => ({ value: o.id, label: `${o.fullName} (#${o.callsign || '·'})` }))]}
-                value={app.assigned_interviewer}
-                onChange={(v) => void assignInterviewer(v)}
-              />
-            </Field>
-            <div className="ml-auto flex gap-2">
-              <button className="btn-ghost btn-sm" onClick={() => setInterviewModal('new')}><CalendarClock size={13} /> Add interview</button>
-              <button className="btn-ghost btn-sm" onClick={() => setReviewModal(true)}><MessageSquareQuote size={13} /> Add review</button>
-              <button className="btn-primary btn-sm" onClick={() => setDecisionModal('accept')}><CheckCircle2 size={13} /> Accept</button>
-              <button className="btn-ghost btn-sm text-brick" onClick={() => setDecisionModal('deny')}><Ban size={13} /> Deny</button>
+            <div className="ml-auto flex gap-2 flex-wrap">
+              {app.status === 'pending_review' && (
+                <>
+                  <button className="btn-primary btn-sm" onClick={() => setDecisionModal('accept_app')}><CheckCircle2 size={13} /> Accept application</button>
+                  <button className="btn-ghost btn-sm text-brick" onClick={() => setDecisionModal('deny_app')}><Ban size={13} /> Deny application</button>
+                </>
+              )}
+              {app.status === 'accepted' && (
+                <button className="btn-primary btn-sm" onClick={() => void saveStatus('interviewee')}><UserCheck size={13} /> Begin interview</button>
+              )}
+              {app.status === 'interviewee' && (
+                <>
+                  <button className="btn-primary btn-sm" onClick={() => setDecisionModal('pass')}><GraduationCap size={13} /> Pass → Trainee</button>
+                  <button className="btn-ghost btn-sm text-brick" onClick={() => setDecisionModal('fail')}><Ban size={13} /> Fail → Blacklist</button>
+                </>
+              )}
             </div>
           </div>
         )}
         {app.cadet_id && (
           <div className="mt-4 rounded-lg bg-sageSoft/60 border border-sage/20 px-4 py-3 text-[12.5px] text-sage flex items-center gap-2">
             <GraduationCap size={14} />
-            Converted to cadet {cadet ? <Link to={`/personnel/${cadet.id}`} className="font-medium underline">{cadet.fullName}</Link> : app.cadet_id}
+            Converted to trainee {cadet ? <Link to={`/personnel/${cadet.id}`} className="font-medium underline">{cadet.fullName}</Link> : app.cadet_id}
             {app.decided_by ? ` · decided by ${app.decided_by} ${app.decided_at ? formatDate(app.decided_at.slice(0, 10)) : ''}` : ''}
           </div>
         )}
-        {app.status === 'denied' && appRestriction && (
+        {app.status === 'blacklisted' && appRestriction && (
           <div className="mt-4 rounded-lg bg-amberSoft/60 border border-amber/20 px-4 py-3 text-[12.5px] text-amber flex items-center gap-2">
             <Clock size={14} />
-            Denied {formatDate(appRestriction.denied_on)} · reapplication {restrictionStatus(appRestriction) === 'Active Restriction' ? `eligible ${formatDate(appRestriction.eligible_on)}` : 'eligible now'}.
+            Interview failed {formatDate(appRestriction.denied_on)} · blacklisted from reapplying {restrictionStatus(appRestriction) === 'Active Restriction' ? `until ${formatDate(appRestriction.eligible_on)}` : '· restriction ' + restrictionStatus(appRestriction).toLowerCase()}.
+          </div>
+        )}
+        {app.status === 'denied' && (
+          <div className="mt-4 rounded-lg bg-ivory border border-lineSoft px-4 py-3 text-[12.5px] text-inkSoft flex items-center gap-2">
+            <Ban size={14} className="text-brick" />
+            Denied at application review{app.decided_by ? ` by ${app.decided_by}` : ''}{app.decided_at ? ` ${formatDate(app.decided_at.slice(0, 10))}` : ''} · applicant may reapply at any time.
           </div>
         )}
       </div>
 
       {/* tabs */}
-      <div className="flex gap-1 mb-5 border-b border-lineSoft">
-        {([['overview', 'Application', UserCheck], ['interviews', `Interviews (${appInterviews.length})`, CalendarClock], ['reviews', `Reviews (${appReviews.length})`, MessageSquareQuote]] as const).map(([id, label, Icon]: any) => (
-          <button
-            key={id}
-            onClick={() => setTab(id)}
-            className={`flex items-center gap-1.5 px-4 py-2.5 text-[12.5px] font-medium rounded-t-lg border border-b-0 transition-colors ${
-              tab === id ? 'bg-surface border-lineSoft text-ink shadow-sm -mb-px' : 'border-transparent text-muted hover:text-ink'
-            }`}
-          >
-            <Icon size={13} /> {label}
-          </button>
-        ))}
+      <div className="space-y-5">
+        <section className="card p-6">
+          <div className="eyebrow mb-4">Application responses</div>
+          {responses.length === 0 ? (
+            <div className="text-[13px] text-muted">No responses recorded.</div>
+          ) : (
+            <div className="space-y-4">
+              {responses.map(([q, a]) => {
+                const flag = applicationResponseFlag(q, a)
+                const qnum = APPLICATION_QUESTION_NUMBERS[q]
+                return (
+                  <div key={q} className={flag ? 'rounded-lg border border-brick/30 bg-brickSoft/50 px-3.5 py-2.5' : ''}>
+                    <div className="text-[12px] font-medium text-muted mb-1 flex items-center gap-2 flex-wrap">
+                      <span>{qnum ? `${qnum}. ` : ''}{q}</span>
+                      {flag && <span className="chip bg-brickSoft text-brick border-brick/30">⚑ {flag}</span>}
+                    </div>
+                    <div className={`text-[13.5px] whitespace-pre-wrap ${flag ? 'text-brick font-medium' : 'text-inkSoft'}`}>{a}</div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </section>
+        <section className="card p-6">
+          <div className="eyebrow mb-4">Details</div>
+          <DefRow label="Applied" value={formatDate(app.applied_at?.slice(0, 10))} />
+          <DefRow label="Decision" value={app.final_decision || '·'} />
+          {app.decided_by && <DefRow label="Decided by" value={`${app.decided_by} · ${app.decided_at ? formatDate(app.decided_at.slice(0, 10)) : ''}`} />}
+        </section>
       </div>
 
-      {tab === 'overview' && (
-        <div className="space-y-5">
-          <section className="card p-6">
-            <div className="eyebrow mb-4">Application responses</div>
-            {responses.length === 0 ? (
-              <div className="text-[13px] text-muted">No responses recorded.</div>
-            ) : (
-              <div className="space-y-4">
-                {responses.map(([q, a]) => (
-                  <div key={q}>
-                    <div className="text-[12px] font-medium text-muted mb-1">{q}</div>
-                    <div className="text-[13.5px] text-inkSoft whitespace-pre-wrap">{a}</div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-          <section className="card p-6">
-            <div className="eyebrow mb-4">Details</div>
-            <DefRow label="Interviewer" value={interviewer ? `${interviewer.fullName} (#${interviewer.callsign || '·'})` : app.assigned_interviewer || '·'} />
-            <DefRow label="Applied" value={formatDate(app.applied_at?.slice(0, 10))} />
-            <DefRow label="Decision" value={app.final_decision || '·'} />
-            {app.decided_by && <DefRow label="Decided by" value={`${app.decided_by} · ${app.decided_at ? formatDate(app.decided_at.slice(0, 10)) : ''}`} />}
-          </section>
-        </div>
-      )}
-
-      {tab === 'interviews' && (
-        <div>
-          <div className="flex items-center justify-between mb-4">
-            <div className="eyebrow">Interview history</div>
-            {canEdit && isOpen && <button className="btn-ghost btn-sm" onClick={() => setInterviewModal('new')}><CalendarClock size={13} /> Add interview</button>}
-          </div>
-          {appInterviews.length === 0 ? (
-            <EmptyState title="No interviews" sub="Scheduled and completed interviews will appear here." />
-          ) : (
-            <div className="space-y-3">
-              {appInterviews.map((i) => (
-                <div key={i.id} className="paper-doc rounded-xl p-5">
-                  <div className="flex items-start justify-between gap-4 flex-wrap">
-                    <div>
-                      <div className="font-semibold text-ink text-[14px]">{i.interviewer_name || 'Interview'}</div>
-                      <div className="text-[12px] text-muted mt-1">
-                        {i.scheduled_at ? `Scheduled ${formatDate(i.scheduled_at.slice(0, 10))}` : 'Unscheduled'}
-                        {i.completed_at ? ` · completed ${formatDate(i.completed_at.slice(0, 10))}` : ''}
-                      </div>
-                    </div>
-                    {i.result && <StatusChip status={i.result} />}
-                    {canEdit && <button className="btn-ghost btn-sm" onClick={() => setInterviewModal(i)}><MessageSquareQuote size={12} /> Edit</button>}
-                  </div>
-                  {i.notes && <p className="text-[13px] text-inkSoft mt-2.5 leading-relaxed whitespace-pre-wrap">{i.notes}</p>}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {tab === 'reviews' && (
-        <div>
-          <div className="flex items-center justify-between mb-4">
-            <div className="eyebrow">Reviewer comments</div>
-            {canEdit && <button className="btn-ghost btn-sm" onClick={() => setReviewModal(true)}><MessageSquareQuote size={13} /> Add review</button>}
-          </div>
-          {appReviews.length === 0 ? (
-            <EmptyState title="No reviews" sub="Reviewer scores and comments will appear here." />
-          ) : (
-            <div className="space-y-3">
-              {appReviews.map((r) => (
-                <div key={r.id} className="paper-doc rounded-xl p-5">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="font-semibold text-ink text-[14px]">{r.reviewer_name || 'Reviewer'}</div>
-                    <div className="flex items-center gap-2">
-                      {r.rating != null && <span className="text-[12px] text-amber font-medium">{'★'.repeat(r.rating)}{'☆'.repeat(5 - r.rating)}</span>}
-                      <span className="text-[11px] text-muted">{formatDate(r.created_at?.slice(0, 10))}</span>
-                    </div>
-                  </div>
-                  {r.comments && <p className="text-[13px] text-inkSoft mt-2 leading-relaxed whitespace-pre-wrap">{r.comments}</p>}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* modals */}
-      <InterviewModal
-        open={interviewModal !== null}
-        initial={interviewModal === 'new' ? null : interviewModal}
-        defaultInterviewer={app.assigned_interviewer}
-        actor={userProfile?.display_name || 'Interviewer'}
-        onClose={() => setInterviewModal(null)}
-        onSave={async (row) => {
-          if (interviewModal && interviewModal !== 'new') await interviews.update(interviewModal.id, row)
-          else await interviews.insert({ ...row, application_id: app.id, created_at: new Date().toISOString() } as any)
-          // first completed interview advances status if still early-stage
-          if (!interviewModal || interviewModal === 'new') {
-            if (row.completed_at && ['submitted', 'under_review', 'awaiting_interview', 'interview_scheduled'].includes(app.status)) {
-              await apps.update(app.id, { status: 'interview_completed', updated_at: new Date().toISOString() })
-            }
-          }
-          setInterviewModal(null)
-          flash('Interview saved.')
-        }}
-      />
-      <ReviewModal
-        open={reviewModal}
-        actor={userProfile?.display_name || 'Reviewer'}
-        onClose={() => setReviewModal(false)}
-        onSave={async (rating, comments) => {
-          await reviews.insert({
-            application_id: app.id, reviewer_name: userProfile?.display_name || 'Reviewer',
-            rating, comments, created_at: new Date().toISOString(),
-          })
-          setReviewModal(false)
-          flash('Review recorded.')
-        }}
-      />
       <DecisionModal
         kind={decisionModal}
-        applicant={app.applicant_name}
+        applicant={applicantDisplayName(app)}
+        signature={signature}
+        suggested={suggestDenialReasons(app)}
         onClose={() => setDecisionModal(null)}
-        onConfirm={(reason) => decisionModal === 'accept' ? accept() : deny(reason)}
+        onConfirm={(detail) => {
+          if (decisionModal === 'accept_app') void acceptApplication(detail)
+          else if (decisionModal === 'deny_app') void denyApplication(detail)
+          else if (decisionModal === 'pass') void passInterview(detail)
+          else if (decisionModal === 'fail') void failInterview(detail)
+        }}
       />
 
 
@@ -351,131 +276,249 @@ export default function ApplicationDossier() {
   )
 }
 
-function InterviewModal({ open, initial, defaultInterviewer, actor, onClose, onSave }: {
-  open: boolean; initial: ApplicationInterviewRow | null; defaultInterviewer: string
-  actor: string; onClose: () => void
-  onSave: (row: Partial<ApplicationInterviewRow>) => Promise<void>
-}) {
-  const { db } = useDatabase()
-  const [f, setF] = useState({
-    interviewer_name: actor, scheduled_at: '', completed_at: '', result: '', notes: '',
-  })
-  const [loaded, setLoaded] = useState(false)
-  if (open && !loaded) {
-    setLoaded(true)
-    if (initial) {
-      setF({
-        interviewer_name: initial.interviewer_name, scheduled_at: initial.scheduled_at?.slice(0, 16) || '',
-        completed_at: initial.completed_at?.slice(0, 16) || '', result: initial.result, notes: initial.notes,
-      })
-    } else {
-      const person = db?.personnel.find((x) => x.id === defaultInterviewer)
-      setF({ interviewer_name: person?.fullName || actor, scheduled_at: '', completed_at: '', result: '', notes: '' })
-    }
+
+type DecisionKind = 'accept_app' | 'deny_app' | 'pass' | 'fail'
+
+// Standard approval message sent to applicants who pass application review.
+// Signed by the reviewing officer (rank, name, callsign).
+const APPROVAL_MESSAGE = (signature: string) => `Your application has been approved to move forward with the interview process.
+
+Upon successfully completing and passing your interview, you will enter the department as a Probationary Trainee, then progress to Cadet pending completion of your in-city training.
+
+A channel named #interview-pending will appear for you. Please do not spam messages, use #role-request, or DM any Command Staff regarding your interview.
+
+Do not go to MRPD or call us in-city asking for an interview. Interview times will be posted when they are available.
+
+If you have a gang-affiliated soul/character, you are required to notify Lead Command before beginning training.
+
+Please change your Discord nickname to match your in-city name before your interview.
+
+— ${signature}`
+
+// Deny checklist · question numbers match the public /apply form.
+const DENY_REASONS: { id: string; label: string; short: string }[] = [
+  { id: 'q2', label: 'Q2 — Underage (out-of-character age)', short: 'underage' },
+  { id: 'q4', label: 'Q4 — Invalid region', short: 'invalid region' },
+  { id: 'q5', label: 'Q5 — "Why join SASP" lacks sufficient reasoning', short: 'insufficient reasoning' },
+  { id: 'q6', label: 'Q6 — Previous experience answer insufficient', short: 'insufficient experience detail' },
+  { id: 'q8', label: 'Q8 — Cannot record gameplay sessions', short: 'unable to record gameplay' },
+  { id: 'q9', label: 'Q9 — Cannot attend an in-city interview', short: 'unable to attend an in-city interview' },
+  { id: 'q10', label: 'Q10 — Does not accept RP over Ruleplay / Win conditions', short: 'does not accept RP over Ruleplay' },
+  { id: 'q11', label: 'Q11 — Does not acknowledge department rules', short: 'does not acknowledge department rules' },
+  { id: 'q12', label: 'Q12 — Rules explanation incomplete', short: 'incomplete rules explanation' },
+  { id: 'other', label: 'Other — did not meet department standards', short: '' },
+]
+
+const YESNO_FAIL_IDS = new Set(['q8', 'q9', 'q10', 'q11'])
+
+// response keys used for auto-suggestions (match the /apply form labels)
+const K_AGE = 'What is your (Out of Character) Age?'
+const K_REGION = 'What region are you in? (North America / Europe / Asia etc…)'
+const K_WHY = 'Why do you want to join SASP?'
+const K_LE = 'Do you have any previous police roleplay experience? If so, please elaborate.'
+const K_REC = 'Are you capable of recording your gameplay sessions? This is required for all officers.'
+const K_INT = 'You might be required to do an in City interview, do you accept that?'
+const K_RP = 'Do you accept RP over Ruleplay and Win conditions?'
+const K_ACK = 'Do you understand that any Violation of Department rules will end your contract with us/Banned from the server?'
+const K_RULES = 'Please explain what OOC, VDM, RDM, Meta-gaming, Power-gaming rules are?'
+
+const no = (v: string | undefined) => (v || '').trim().toLowerCase() === 'no'
+
+/** Pre-tick deny reasons that match problems detected in the responses. */
+function suggestDenialReasons(app: ApplicationRow): string[] {
+  const r = app.responses || {}
+  const out = new Set<string>()
+  const age = parseInt(r[K_AGE] || '', 10)
+  if (!isNaN(age) && age < 18) out.add('q2')
+  if (r[K_REGION] && applicationResponseFlag(K_REGION, r[K_REGION])) out.add('q4')
+  const whyWords = (r[K_WHY] || '').trim().split(/\s+/).filter(Boolean).length
+  if (whyWords < 60) out.add('q5')
+  const le = (r[K_LE] || '').trim().toLowerCase()
+  if (!le || le === 'no' || le === 'none' || le === 'n/a') out.add('q6')
+  if (no(r[K_REC])) out.add('q8')
+  if (no(r[K_INT])) out.add('q9')
+  if (no(r[K_RP])) out.add('q10')
+  if (no(r[K_ACK])) out.add('q11')
+  if (r[K_RULES] && applicationResponseFlag(K_RULES, r[K_RULES])) out.add('q12')
+  return [...out]
+}
+
+function buildDenialMessage(selected: string[], signature: string): string {
+  const reasons = DENY_REASONS.filter((r) => selected.includes(r.id))
+  const yesNo = reasons.some((r) => YESNO_FAIL_IDS.has(r.id))
+  const q12 = selected.includes('q12')
+  const picked = selected.filter((id) => id !== 'other')
+  const hasOther = selected.includes('other')
+  const reasonText = picked.length
+    ? picked.map((id) => DENY_REASONS.find((r) => r.id === id)?.short || id).join('; ') + (hasOther ? '; did not meet department standards' : '')
+    : 'it did not meet department standards'
+  const guidance: string[] = []
+  if (yesNo) {
+    guidance.push('All officers must be capable of recording their own gameplay, be able to do an in-city interview, always accept RP over Ruleplay and Win conditions, and understand the department rules (OOC, VDM, RDM, meta-gaming, and power-gaming).')
   }
-  if (!open && loaded) setLoaded(false)
+  if (q12) {
+    guidance.push('Please review the server rules and explain VDM, RDM, meta-gaming, and power-gaming in your own words.')
+  }
+  return `Thank you for your interest in SASP.
 
-  const submit = () => onSave({
-    interviewer_name: f.interviewer_name,
-    scheduled_at: f.scheduled_at ? new Date(f.scheduled_at).toISOString() : null,
-    completed_at: f.completed_at ? new Date(f.completed_at).toISOString() : null,
-    result: f.result,
-    notes: f.notes,
-  })
+Your application has been denied at this time because ${reasonText || 'it did not meet department standards'}.
 
-  return (
-    <Modal open={open} onClose={onClose} title={initial ? 'Edit interview' : 'Schedule interview'} wide>
-      <div className="space-y-4">
-        <Field label="Interviewer"><input className="input" value={f.interviewer_name} onChange={(e) => setF({ ...f, interviewer_name: e.target.value })} /></Field>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Scheduled"><input type="datetime-local" className="input" value={f.scheduled_at} onChange={(e) => setF({ ...f, scheduled_at: e.target.value })} /></Field>
-          <Field label="Completed"><input type="datetime-local" className="input" value={f.completed_at} onChange={(e) => setF({ ...f, completed_at: e.target.value })} /></Field>
-        </div>
-        <Field label="Result">
-          <GlideSelect
-            options={[{ value: '', label: '· Pending ·' }, { value: 'Passed', label: 'Passed' }, { value: 'Failed', label: 'Failed' }, { value: 'No Show', label: 'No Show' }]}
-            value={f.result}
-            onChange={(v) => setF({ ...f, result: v })}
-          />
-        </Field>
-        <Field label="Notes"><textarea className="input min-h-[90px]" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} placeholder="Interview observations…" /></Field>
-        <div className="flex justify-end gap-2">
-          <button className="btn-ghost" onClick={onClose}>Cancel</button>
-          <button className="btn-primary" onClick={submit}>Save interview</button>
-        </div>
-      </div>
-    </Modal>
-  )
+${guidance.length ? guidance.join('\n\n') + '\n\n' : ''}You’re welcome to revise your application and reapply once these points have been addressed.
+
+— ${signature}`
 }
 
-function ReviewModal({ open, actor, onClose, onSave }: {
-  open: boolean; actor: string; onClose: () => void
-  onSave: (rating: number | null, comments: string) => Promise<void>
-}) {
-  const [rating, setRating] = useState<number | null>(null)
-  const [comments, setComments] = useState('')
-  void actor
-  return (
-    <Modal open={open} onClose={onClose} title="Add review">
-      <div className="space-y-4">
-        <Field label="Rating">
-          <div className="flex gap-1.5">
-            {[1, 2, 3, 4, 5].map((n) => (
-              <button key={n} onClick={() => setRating(rating === n ? null : n)}
-                className={`w-9 h-9 rounded-lg border text-[15px] transition-colors ${rating && rating >= n ? 'bg-amberSoft border-amber/40 text-amber' : 'border-lineSoft text-muted hover:bg-ivory'}`}>
-                ★
-              </button>
-            ))}
-          </div>
-        </Field>
-        <Field label="Comments"><textarea className="input min-h-[100px]" value={comments} onChange={(e) => setComments(e.target.value)} placeholder="Assessment notes…" /></Field>
-        <div className="flex justify-end gap-2">
-          <button className="btn-ghost" onClick={onClose}>Cancel</button>
-          <button className="btn-primary" onClick={() => onSave(rating, comments)}>Save review</button>
-        </div>
-      </div>
-    </Modal>
-  )
+const DECISION_COPY: Record<DecisionKind, {
+  title: (name: string) => string
+  body: string
+  fieldLabel: string
+  fieldRequired: boolean
+  confirmLabel: string
+  fuse: boolean
+}> = {
+  accept_app: {
+    title: (n) => `Accept ${n}?`,
+    body: 'The application is accepted and the applicant is marked as pending interview. No trainee record is created yet — that happens only after a passed interview.',
+    fieldLabel: 'Note (optional)',
+    fieldRequired: false,
+    confirmLabel: 'Accept application',
+    fuse: false,
+  },
+  deny_app: {
+    title: (n) => `Deny ${n}?`,
+    body: 'Denial at the application stage is final for this application, but it does NOT blacklist the applicant — they may reapply at any time.',
+    fieldLabel: '',
+    fieldRequired: true,
+    confirmLabel: 'Deny application',
+    fuse: true,
+  },
+  pass: {
+    title: (n) => `Pass ${n}?`,
+    body: 'This marks the interview as passed, converts the applicant into a trainee record, and moves them to the trainee queue for field training.',
+    fieldLabel: 'Interview notes (optional)',
+    fieldRequired: false,
+    confirmLabel: 'Pass & convert to trainee',
+    fuse: false,
+  },
+  fail: {
+    title: (n) => `Fail ${n}?`,
+    body: `Failing the interview blacklists the applicant — they cannot submit a new application for ${RESTRICTION_DAYS} days.`,
+    fieldLabel: 'Reason for failure *',
+    fieldRequired: true,
+    confirmLabel: 'Fail & blacklist',
+    fuse: true,
+  },
 }
 
-function DecisionModal({ kind, applicant, onClose, onConfirm }: {
-  kind: 'accept' | 'deny' | null; applicant: string; onClose: () => void
-  onConfirm: (reason: string) => void
+function DecisionModal({ kind, applicant, signature, suggested, onClose, onConfirm }: {
+  kind: DecisionKind | null; applicant: string; signature: string; suggested: string[]
+  onClose: () => void; onConfirm: (detail: string) => void
 }) {
-  const [reason, setReason] = useState('')
+  const [detail, setDetail] = useState('')
+  const [reasons, setReasons] = useState<string[]>([])
+  const [message, setMessage] = useState('')
+  const [copied, setCopied] = useState(false)
+
+  const approvalMsg = useMemo(() => APPROVAL_MESSAGE(signature || 'Command Staff'), [signature])
+
+  // reset state and seed the Discord message whenever a different decision
+  // target is opened · deny pre-ticks reasons auto-detected from the answers
+  useEffect(() => {
+    setDetail('')
+    setReasons(kind === 'deny_app' ? suggested : [])
+    setCopied(false)
+    setMessage(kind === 'accept_app' ? approvalMsg : '')
+  }, [kind, approvalMsg, suggested])
+
+  // auto-compose the denial message from the failed-question checklist
+  useEffect(() => {
+    if (kind === 'deny_app') setMessage(buildDenialMessage(reasons, signature || 'Command Staff'))
+  }, [reasons, kind, signature])
+
   if (!kind) return null
-  const isAccept = kind === 'accept'
+  const copy = DECISION_COPY[kind]
+  const denyReady = kind !== 'deny_app' || reasons.length > 0
+  const ready = denyReady && (!copy.fieldRequired || detail.trim().length > 0 || kind === 'deny_app')
+
+  const toggleReason = (id: string) =>
+    setReasons((r) => (r.includes(id) ? r.filter((x) => x !== id) : [...r, id]))
+
+  const copyMessage = async () => {
+    try {
+      await navigator.clipboard.writeText(message)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1600)
+    } catch { /* clipboard unavailable */ }
+  }
+
+  const reasonSummary = reasons
+    .map((id) => DENY_REASONS.find((r) => r.id === id)?.label || id)
+    .join(' · ')
+
   return (
-    <Modal open={!!kind} onClose={onClose} title={isAccept ? `Accept ${applicant}?` : `Deny ${applicant}?`}>
+    <Modal open={!!kind} onClose={onClose} title={copy.title(applicant)}>
       <div className="space-y-4">
-        {isAccept ? (
-          <p className="text-[13.5px] text-inkSoft leading-relaxed">
-            This will convert the applicant into a cadet record, preserve the full application
-            history, and link the two records. The original application is retained.
-          </p>
-        ) : (
-          <>
-            <p className="text-[13.5px] text-inkSoft leading-relaxed">
-              Denying this application records a <b>{RESTRICTION_DAYS}-day reapplication restriction</b>.
-              The applicant cannot reapply until the eligibility date.
-            </p>
-            <Field label="Reason for denial *">
-              <textarea className="input min-h-[80px]" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Recorded on the restriction and application…" />
-            </Field>
-          </>
+        <p className="text-[13.5px] text-inkSoft leading-relaxed">{copy.body}</p>
+
+        {kind === 'deny_app' && (
+          <div>
+            <div className="text-[12px] font-medium text-ink mb-2">Failed questions — select all that apply</div>
+            <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+              {DENY_REASONS.map((r) => {
+                const on = reasons.includes(r.id)
+                return (
+                  <div
+                    key={r.id}
+                    className="rounded-lg border border-lineSoft/70 bg-ivory/40 px-3.5 py-1 flex items-start gap-2"
+                  >
+                    <SpringCheck
+                      className="flex-1"
+                      label={r.label}
+                      checked={on}
+                      onChange={() => toggleReason(r.id)}
+                      color="rgb(var(--c-inkSoft))"
+                      fillColor="rgb(var(--c-brick))"
+                      checkColor="rgb(var(--c-surface))"
+                      boxSize={20}
+                      boxRadius={6}
+                      fontSize={13}
+                      doneOpacity={0.55}
+                    />
+                    {suggested.includes(r.id) && (
+                      <span className="chip bg-amberSoft text-amber mt-2 shrink-0">suggested</span>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          </div>
         )}
+
+        {kind !== 'deny_app' && copy.fieldLabel && (
+          <Field label={copy.fieldLabel}>
+            <textarea className="input min-h-[80px]" value={detail} onChange={(e) => setDetail(e.target.value)} placeholder="Recorded on the application…" />
+          </Field>
+        )}
+
+        {(kind === 'accept_app' || kind === 'deny_app') && (
+          <Field label={kind === 'accept_app' ? 'Discord approval message — copy & send to applicant' : 'Discord denial message — copy & send to applicant'}>
+            <textarea className="input min-h-[190px] font-mono text-[12px] leading-relaxed" value={message} onChange={(e) => setMessage(e.target.value)} />
+            <div className="flex justify-end mt-1.5">
+              <button type="button" className="btn-ghost btn-sm" onClick={() => void copyMessage()}>
+                {copied ? 'Copied ✓' : 'Copy message'}
+              </button>
+            </div>
+          </Field>
+        )}
+
         <div className="flex justify-end gap-2">
           <button className="btn-ghost" onClick={onClose}>Cancel</button>
-          {isAccept ? (
-            <button className="btn-primary" onClick={() => onConfirm(reason)}>
-              Accept &amp; convert to cadet
-            </button>
-          ) : (
+          {copy.fuse ? (
             <FuseButton
               size="sm"
               radius={8}
-              label="Deny application"
-              doneLabel="Denied"
+              label={copy.confirmLabel}
+              doneLabel={kind === 'fail' ? 'Blacklisted' : 'Denied'}
               undoLabel="Undo"
               icon={<Ban size={13} />}
               color="rgb(var(--c-brick))"
@@ -485,9 +528,17 @@ function DecisionModal({ kind, applicant, onClose, onConfirm }: {
               fuseThickness={2}
               undoWindow={2500}
               commitOn="fuseEnd"
-              disabled={!reason.trim()}
-              onCommit={() => onConfirm(reason)}
+              disabled={!ready}
+              onCommit={() => onConfirm(kind === 'deny_app' ? reasonSummary : detail.trim())}
             />
+          ) : (
+            <button
+              className="btn-primary"
+              disabled={!ready}
+              onClick={() => onConfirm(kind === 'deny_app' ? reasonSummary : detail.trim())}
+            >
+              {copy.confirmLabel}
+            </button>
           )}
         </div>
       </div>

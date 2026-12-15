@@ -1,4 +1,7 @@
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom'
+import { BrowserRouter as Router, Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom'
+import { useEffect } from 'react'
+import Lenis from 'lenis'
+import { withViewTransition } from './lib/viewTransition'
 import { AuthProvider, useAuth } from './contexts/AuthContext'
 import { DatabaseProvider, useDatabase } from './lib/store'
 import { usePermissions } from './lib/permissions'
@@ -9,6 +12,7 @@ import PersonnelArchive from './pages/PersonnelArchive'
 import Dossier from './pages/Dossier'
 import Pars from './pages/Pars'
 import ParDetail from './pages/ParDetail'
+import ParShell from './pages/ParShell'
 import ParNew from './pages/ParNew'
 import Cadets from './pages/Cadets'
 import Subdivisions from './pages/Subdivisions'
@@ -18,6 +22,8 @@ import Audit from './pages/Audit'
 import Settings from './pages/Settings'
 import Permissions from './pages/Permissions'
 import ModulePlaceholder from './pages/ModulePlaceholder'
+import Sops from './pages/Sops'
+import PracticeTests from './pages/PracticeTests'
 import Applications from './pages/Applications'
 import ApplicationDossier from './pages/ApplicationDossier'
 import Trainees from './pages/Trainees'
@@ -25,8 +31,11 @@ import Blacklist from './pages/Blacklist'
 import FtoReports from './pages/FtoReports'
 import FtoChecklists from './pages/FtoChecklists'
 import ResignedPersonnel from './pages/ResignedPersonnel'
+import GraduatedCadets from './pages/GraduatedCadets'
 import Login from './pages/Login'
-import { FolderOpen, ShieldAlert } from 'lucide-react'
+import Landing from './pages/Landing'
+import Apply from './pages/Apply'
+import { ShieldAlert } from 'lucide-react'
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading, isDevelopment } = useAuth()
@@ -34,11 +43,43 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
 
   if (loading || dbLoading) {
     return (
-      <div className="min-h-screen bg-paper flex flex-col items-center justify-center gap-4">
-        <div className="w-10 h-10 rounded-xl bg-navyDeep flex items-center justify-center">
-          <FolderOpen size={18} className="text-cream" />
+      <div className="min-h-screen bg-paper flex">
+        {/* sidebar skeleton */}
+        <div className="hidden md:flex w-[232px] shrink-0 bg-navyDeep flex-col gap-3 px-4 py-5">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-sm bg-white/10 animate-pulse" />
+            <div className="space-y-1.5">
+              <div className="h-3.5 w-14 bg-white/15 rounded animate-pulse" />
+              <div className="h-2.5 w-24 bg-white/10 rounded animate-pulse" />
+            </div>
+          </div>
+          <div className="mt-4 space-y-2">
+            {Array.from({ length: 9 }).map((_, i) => (
+              <div key={i} className="h-3 rounded bg-white/10 animate-pulse" style={{ width: `${88 - (i % 3) * 14}%` }} />
+            ))}
+          </div>
         </div>
-        <div className="text-[12px] uppercase tracking-micro text-muted font-semibold">Opening records…</div>
+        {/* content skeleton */}
+        <div className="flex-1 min-w-0 p-6 sm:p-8">
+          <div className="flex items-center justify-between mb-6">
+            <div className="space-y-2">
+              <div className="h-3 w-20 bg-line rounded animate-pulse" />
+              <div className="h-7 w-56 bg-ink/15 rounded animate-pulse" />
+              <div className="h-3 w-72 bg-line rounded animate-pulse" />
+            </div>
+            <div className="h-9 w-32 bg-ink/10 rounded-lg animate-pulse hidden sm:block" />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="card p-5 space-y-3">
+                <div className="h-4 w-2/3 bg-ink/10 rounded animate-pulse" />
+                <div className="h-3 w-1/2 bg-line rounded animate-pulse" />
+                <div className="h-3 w-3/4 bg-line rounded animate-pulse" />
+                <div className="h-8 w-full bg-ivory rounded animate-pulse mt-2" />
+              </div>
+            ))}
+          </div>
+        </div>
       </div>
     )
   }
@@ -68,13 +109,82 @@ function RequirePerm({ perm, children }: { perm: string; children: React.ReactNo
   return <>{children}</>
 }
 
+/**
+ * Intercepts internal link clicks and routes them through the View
+ * Transitions API so page changes morph smoothly instead of hard-cutting.
+ * React Router's own Link handler respects defaultPrevented, so calling
+ * preventDefault here is enough — no stopPropagation needed.
+ */
+// morph transitions are a public-site treatment only · the internal
+// personnel system keeps instant page changes
+const PUBLIC_PATHS = ['/', '/apply', '/login']
+const isPublicPath = (p: string) => PUBLIC_PATHS.some((x) => (x === '/' ? p === '/' : p === x || p.startsWith(x + '/')))
+
+function ViewTransitionLinks() {
+  const navigate = useNavigate()
+  const { pathname } = useLocation()
+  useEffect(() => {
+    if (!isPublicPath(pathname)) return
+    const onClick = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+      const a = (e.target as HTMLElement | null)?.closest?.('a')
+      if (!a) return
+      const href = a.getAttribute('href') || ''
+      if (!href.startsWith('/') || href.startsWith('//')) return
+      if (a.target && a.target !== '_self') return
+      if (a.hasAttribute('download')) return
+      // only morph between public pages · entering the internal system
+      // (or moving around inside it) stays instant
+      if (!isPublicPath(href)) { e.preventDefault(); navigate(href); return }
+      e.preventDefault()
+      withViewTransition(() => navigate(href))
+    }
+    document.addEventListener('click', onClick, true)
+    return () => document.removeEventListener('click', onClick, true)
+  }, [navigate, pathname])
+  return null
+}
+
+/** The public site is dark-themed by design · force .dark on public routes
+ *  and restore the personnel system's saved theme once inside the app. */
+function PublicThemeSync() {
+  const { pathname } = useLocation()
+  useEffect(() => {
+    const html = document.documentElement
+    if (isPublicPath(pathname)) {
+      html.classList.add('dark')
+    } else {
+      const saved = localStorage.getItem('sasp-theme')
+      const dark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches
+      html.classList.toggle('dark', dark)
+    }
+  }, [pathname])
+  return null
+}
+
 function App() {
+  // Lenis smooth scroll on every page incl. the public landing site
+  // (respects prefers-reduced-motion)
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const lenis = new Lenis({ lerp: 0.09, wheelMultiplier: 0.9 })
+    let raf = 0
+    const loop = (t: number) => { lenis.raf(t); raf = requestAnimationFrame(loop) }
+    raf = requestAnimationFrame(loop)
+    return () => { cancelAnimationFrame(raf); lenis.destroy() }
+  }, [])
+
   return (
     <AuthProvider>
       <DatabaseProvider>
         <ToastProvider>
         <Router>
+          <ViewTransitionLinks />
+          <PublicThemeSync />
           <Routes>
+            {/* public pages */}
+            <Route path="/" element={<Landing />} />
+            <Route path="/apply" element={<Apply />} />
             <Route path="/login" element={<Login />} />
             <Route
               path="/*"
@@ -84,12 +194,14 @@ function App() {
                 </ProtectedRoute>
               }
             >
-              <Route index element={<Dashboard />} />
+              <Route path="app" element={<Dashboard />} />
               <Route path="personnel" element={<PersonnelArchive />} />
               <Route path="personnel/:id" element={<Dossier />} />
-              <Route path="pars" element={<Pars />} />
-              <Route path="pars/new" element={<ParNew />} />
-              <Route path="pars/:id" element={<ParDetail />} />
+              <Route path="pars" element={<ParShell />}>
+                <Route index element={<Pars />} />
+                <Route path="new" element={<ParNew />} />
+                <Route path=":id" element={<ParDetail />} />
+              </Route>
               <Route path="cadets" element={<Cadets />} />
               <Route path="subdivisions" element={<Subdivisions />} />
               <Route path="discipline" element={<Discipline />} />
@@ -109,14 +221,15 @@ function App() {
               {/* Training */}
               <Route path="fto-reports" element={<RequirePerm perm="fto.reports.view"><FtoReports /></RequirePerm>} />
               <Route path="fto-checklists" element={<RequirePerm perm="fto.checklists.view"><FtoChecklists /></RequirePerm>} />
-              <Route path="practice-tests" element={<RequirePerm perm="practice_tests.view"><ModulePlaceholder eyebrow="Training" title="Cadet Practice Tests" description="Practice examinations for cadets · multiple choice, scoring, and attempt history." planned={['Practice examinations by training category', 'Multiple-choice questions with explanations', 'Score tracking and previous attempts', 'Cadet progress over time']} /></RequirePerm>} />
+              <Route path="practice-tests" element={<RequirePerm perm="practice_tests.view"><PracticeTests /></RequirePerm>} />
 
               {/* Department */}
-              <Route path="sops" element={<RequirePerm perm="sops.view"><ModulePlaceholder eyebrow="Department" title="Trooper SOPs" description="Standard operating procedure documentation for SASP troopers." planned={['SOP categories and document titles', 'Uploaded documents with descriptions', 'Last-updated dates and version history', 'Content management for authorized administrators']} /></RequirePerm>} />
+              <Route path="sops" element={<RequirePerm perm="sops.view"><Sops /></RequirePerm>} />
               <Route path="resources" element={<RequirePerm perm="resources.view"><ModulePlaceholder eyebrow="Department" title="Resource Guide" description="Internal links, tools, references, and department contacts." planned={['Useful links and internal tools', 'Department references and training resources', 'External documentation', 'Important contact information', 'Admin-managed organization']} /></RequirePerm>} />
 
               {/* Archives */}
               <Route path="resigned" element={<RequirePerm perm="resigned.view"><ResignedPersonnel /></RequirePerm>} />
+              <Route path="cadet-graduates" element={<RequirePerm perm="cadets.manage"><GraduatedCadets /></RequirePerm>} />
             </Route>
           </Routes>
         </Router>

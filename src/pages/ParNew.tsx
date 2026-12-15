@@ -6,7 +6,6 @@ import { PageHeader, Field, StatusChip, GlideSelect, ComboOption, Modal, DefRow 
 import { personById, subdivisionsOf, formatDate } from '../lib/seed'
 import { createPar } from '../lib/actions'
 import { isDevelopmentMode, supabase } from '../lib/supabase'
-import { ParTabs } from './Pars'
 import {
   ParType, PAR_TYPE_LABELS, can, Personnel, isRankLabel,
 } from '../types'
@@ -105,7 +104,7 @@ export default function ParNew() {
       .map((p) => ({
         value: p.id,
         label: `${p.fullName} (#${p.callsign || '·'})`,
-        hint: `${p.kind === 'cadet' ? 'Cadet' : 'Officer'} · ${p.rank || 'Unranked'} · ${p.status}`,
+        hint: `${p.kind === 'cadet' ? 'Cadet' : p.kind === 'trainee' ? 'Trainee' : 'Officer'} · ${p.rank || 'Unranked'} · ${p.status}`,
       }))
       .sort((a, b) => a.label.localeCompare(b.label))
   }, [db])
@@ -212,7 +211,6 @@ export default function ParNew() {
 
   return (
     <div className="max-w-3xl">
-      <ParTabs active="request" />
       <PageHeader
         eyebrow="New Personnel Action Request"
         title="Request a personnel action"

@@ -78,11 +78,24 @@ export function DatabaseProvider({ children }: { children: React.ReactNode }) {
     void load()
   }, [load])
 
-  // Reload remote data when the auth session changes (sign-in / sign-out)
+  // Reload remote data only when the signed-in identity actually changes.
+  // Supabase fires auth events on window focus (token refresh) — without the
+  // user-id guard every tab refocus would flash the loading screen.
+  const lastUserIdRef = useRef<string | null>(null)
   useEffect(() => {
     if (isDevelopmentMode || !supabase?.auth) return
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
-      if (event === 'SIGNED_IN' || event === 'SIGNED_OUT' || event === 'USER_UPDATED') {
+    void supabase.auth.getSession().then(({ data: { session } }) => {
+      lastUserIdRef.current = session?.user?.id ?? null
+    })
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      const uid = session?.user?.id ?? null
+      if (event === 'SIGNED_OUT') {
+        lastUserIdRef.current = null
+        load()
+        return
+      }
+      if ((event === 'SIGNED_IN' || event === 'USER_UPDATED') && uid && uid !== lastUserIdRef.current) {
+        lastUserIdRef.current = uid
         load()
       }
     })

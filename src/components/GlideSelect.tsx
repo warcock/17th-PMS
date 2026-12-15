@@ -1,4 +1,5 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { ChevronDown, Check, Search } from 'lucide-react'
 import './glide-select.css'
 
@@ -92,6 +93,7 @@ export default function GlideSelect({
   const [phase, setPhase] = useState<'closed' | 'open' | 'closing'>('closed')
   const [active, setActive] = useState<number | null>(null)
   const [side, setSide] = useState(placement)
+  const [pos, setPos] = useState<{ top: number; left: number; width: number } | null>(null)
   const [query, setQuery] = useState('')
   const rootRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -111,20 +113,33 @@ export default function GlideSelect({
     ? items.filter((it) => `${textOf(it)} ${it.tag || ''}`.toLowerCase().includes(q))
     : items
 
+  const place = useCallback(() => {
+    const root = rootRef.current
+    if (!root) return
+    const r = root.getBoundingClientRect()
+    const mw = Math.max(menuWidth, r.width)
+    const mh = menuRef.current?.offsetHeight ?? 0
+    const fitsBottom = r.bottom + mh + MENU_GAP <= window.innerHeight
+    const fitsTop = r.top - mh - MENU_GAP >= 0
+    const s =
+      placement === 'bottom'
+        ? fitsBottom || !fitsTop ? 'bottom' : 'top'
+        : fitsTop || !fitsBottom ? 'top' : 'bottom'
+    setSide(s)
+    const rawLeft = align === 'right' ? r.right - mw : r.left
+    setPos({
+      top: s === 'bottom' ? r.bottom + MENU_GAP : r.top - mh - MENU_GAP,
+      left: Math.max(8, Math.min(rawLeft, window.innerWidth - mw - 8)),
+      width: mw,
+    })
+  }, [placement, align, menuWidth])
+
   useLayoutEffect(() => {
     if (phase !== 'open') return
     const el = menuRef.current
     const root = rootRef.current
     if (!el || !root) return
-    const r = root.getBoundingClientRect()
-    const need = el.offsetHeight + MENU_GAP
-    setSide(
-      placement === 'bottom' && r.bottom + need > window.innerHeight
-        ? 'top'
-        : placement === 'top' && r.top - need < 0
-          ? 'bottom'
-          : placement,
-    )
+    place()
     el.style.transitionDuration = instant.current ? '0ms' : ''
     el.dataset.state = 'closed'
     void el.offsetHeight
@@ -251,12 +266,24 @@ export default function GlideSelect({
   useEffect(() => {
     if (phase === 'closed') return undefined
     const onDown = (e: PointerEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) close('pop')
+      const t = e.target as Node
+      if (rootRef.current?.contains(t) || menuRef.current?.contains(t)) return
+      close('pop')
     }
     document.addEventListener('pointerdown', onDown, true)
     return () => document.removeEventListener('pointerdown', onDown, true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase])
+  useEffect(() => {
+    if (phase === 'closed') return undefined
+    const update = () => place()
+    window.addEventListener('resize', update)
+    window.addEventListener('scroll', update, true)
+    return () => {
+      window.removeEventListener('resize', update)
+      window.removeEventListener('scroll', update, true)
+    }
+  }, [phase, place])
   useEffect(() => {
     if (disabled && phase !== 'closed') close('instant')
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -270,7 +297,7 @@ export default function GlideSelect({
     return i >= 0 && i < view.length ? i : null
   }
   const onListDown = (e: ReactPointerEvent) => {
-    if (scrub.current) return
+    if (scrub.current || e.pointerType === 'touch') return
     try {
       e.currentTarget.setPointerCapture(e.pointerId)
     } catch { /* noop */ }
@@ -300,6 +327,22 @@ export default function GlideSelect({
 
   const origin = `${side === 'bottom' ? 'top' : 'bottom'} ${align}`
   const selectedLabel = selected >= 0 ? items[selected].label : null
+  const themeVars = {
+    '--gs-accent': accentColor,
+    '--gs-surface': surfaceColor,
+    '--gs-highlight': highlightColor,
+    '--gs-text': textColor,
+    '--gs-radius': `${radius}px`,
+    '--gs-inner-radius': `${Math.max(3, radius - 4)}px`,
+    '--gs-chip': `${S.chip}px`,
+    '--gs-row': `${S.row}px`,
+    '--gs-font': `${S.font}px`,
+    '--gs-menu-w': `${menuWidth}px`,
+    '--gs-pop': `${popDuration}ms`,
+    '--gs-pop-out': `${popOut}ms`,
+    '--gs-glide': `${glideDuration}ms`,
+    '--gs-origin': origin,
+  } as React.CSSProperties
 
   return (
     <div
@@ -307,22 +350,7 @@ export default function GlideSelect({
       className={`glide-select${className ? ` ${className}` : ''}`}
       data-size={size}
       data-disabled={disabled ? '' : undefined}
-      style={{
-        '--gs-accent': accentColor,
-        '--gs-surface': surfaceColor,
-        '--gs-highlight': highlightColor,
-        '--gs-text': textColor,
-        '--gs-radius': `${radius}px`,
-        '--gs-inner-radius': `${Math.max(3, radius - 4)}px`,
-        '--gs-chip': `${S.chip}px`,
-        '--gs-row': `${S.row}px`,
-        '--gs-font': `${S.font}px`,
-        '--gs-menu-w': `${menuWidth}px`,
-        '--gs-pop': `${popDuration}ms`,
-        '--gs-pop-out': `${popOut}ms`,
-        '--gs-glide': `${glideDuration}ms`,
-        '--gs-origin': origin,
-      } as React.CSSProperties}
+      style={themeVars}
       onAnimationEnd={(e) => {
         if (e.animationName === 'gs-swap' && rootRef.current) delete rootRef.current.dataset.swap
       }}
@@ -353,8 +381,24 @@ export default function GlideSelect({
           <ChevronDown size={12} strokeWidth={2.5} />
         </span>
       </button>
-      {phase !== 'closed' ? (
-        <div ref={menuRef} className="glide-select__menu" data-state="open" data-side={side} data-align={align}>
+      {phase !== 'closed'
+        ? createPortal(
+            <div
+              ref={menuRef}
+              className="glide-select__menu"
+              data-state="open"
+              data-side={side}
+              data-align={align}
+              data-lenis-prevent
+              style={
+                {
+                  ...themeVars,
+                  '--gs-menu-w': `${pos?.width ?? menuWidth}px`,
+                  top: pos?.top ?? -9999,
+                  left: pos?.left ?? -9999,
+                } as React.CSSProperties
+              }
+            >
           {searchable && (
             <div className="glide-select__searchwrap">
               <Search size={12} className="glide-select__searchicon" />
@@ -410,8 +454,10 @@ export default function GlideSelect({
               </div>
             )}
           </div>
-        </div>
-      ) : null}
+            </div>,
+            document.body
+          )
+        : null}
     </div>
   )
 }

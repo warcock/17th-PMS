@@ -1,11 +1,14 @@
 import { Outlet, Link, useLocation } from 'react-router-dom'
 import { useEffect, useMemo, useState } from 'react'
-import Lenis from 'lenis'
+
 import { useAuth } from '../contexts/AuthContext'
 import { isDark, setTheme } from '../lib/theme'
 import { usePermissions } from '../lib/permissions'
 import { Sun, Moon, ChevronDown, Menu } from 'lucide-react'
 import { useDatabase } from '../lib/store'
+import { useModuleTable } from '../lib/moduleDb'
+import { supabase, isDevelopmentMode } from '../lib/supabase'
+import type { ApplicationRow } from '../types/recruitment'
 import {
   ShieldCheck, FolderOpen, FileSignature, GraduationCap, Network,
   Scale, History, ScrollText, Settings, LogOut, Landmark,
@@ -30,7 +33,7 @@ const navigation: NavGroup[] = [
   {
     name: 'Command',
     items: [
-      { name: 'Overview', href: '/', icon: ShieldCheck, perm: 'dashboard.view' },
+      { name: 'Overview', href: '/app', icon: ShieldCheck, perm: 'dashboard.view' },
       { name: 'Personnel Files', href: '/personnel', icon: FolderOpen, perm: 'personnel.view' },
       { name: 'PAR Requests', href: '/pars', icon: FileSignature, perm: 'par.submit' },
     ],
@@ -66,6 +69,7 @@ const navigation: NavGroup[] = [
     name: 'Archives',
     items: [
       { name: 'Resigned Personnel', href: '/resigned', icon: Archive, perm: 'resigned.view' },
+      { name: 'Cadet Graduates', href: '/cadet-graduates', icon: GraduationCap, perm: 'cadets.manage' },
     ],
   },
   {
@@ -77,6 +81,23 @@ const navigation: NavGroup[] = [
     ],
   },
 ]
+
+// Live count of applications awaiting review · mounted only when the nav
+// item is visible so users without applications.view never query the table.
+function PendingApplicationsBadge() {
+  const apps = useModuleTable<ApplicationRow>('applications')
+  useEffect(() => {
+    if (isDevelopmentMode) return
+    const ch = supabase
+      .channel('applications-badge')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'applications' }, () => void apps.refresh())
+      .subscribe()
+    return () => { void supabase.removeChannel(ch) }
+  }, [apps.refresh])
+  const pending = apps.rows.filter((a) => a.status === 'pending_review').length
+  if (pending === 0) return null
+  return <span className="chip bg-amberSoft text-amber">{pending}</span>
+}
 
 export default function Layout() {
   const location = useLocation()
@@ -95,18 +116,8 @@ export default function Layout() {
     setDark(next)
   }
 
-  // Lenis smooth scroll (respects reduced-motion)
-  useEffect(() => {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    const lenis = new Lenis({ lerp: 0.09, wheelMultiplier: 0.9 })
-    let raf = 0
-    const loop = (t: number) => { lenis.raf(t); raf = requestAnimationFrame(loop) }
-    raf = requestAnimationFrame(loop)
-    return () => { cancelAnimationFrame(raf); lenis.destroy() }
-  }, [])
-
   const isActive = (href: string) =>
-    href === '/' ? location.pathname === '/' : location.pathname.startsWith(href)
+    href === '/app' ? location.pathname === '/app' : location.pathname.startsWith(href)
 
   // Permission-filtered groups; empty groups are hidden entirely.
   const visibleGroups = useMemo(
@@ -192,6 +203,7 @@ export default function Layout() {
                     {item.href === '/pars' && pendingPars > 0 && (
                       <span className="chip bg-amberSoft text-amber">{pendingPars}</span>
                     )}
+                    {item.href === '/applications' && <PendingApplicationsBadge />}
                   </Link>
                 ))}
               </div>

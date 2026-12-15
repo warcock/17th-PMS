@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useDatabase } from '../lib/store'
 import { useAuth } from '../contexts/AuthContext'
@@ -7,7 +7,9 @@ import { formatDate, personById } from '../lib/seed'
 import { parCounts } from '../lib/actions'
 import { PAR_TYPE_LABELS, can } from '../types'
 import { useModuleTable } from '../lib/moduleDb'
+import { supabase, isDevelopmentMode } from '../lib/supabase'
 import type { TrooperHoursRow, LoaHistoryRow } from '../types/records'
+import { ApplicationRow, APPLICATION_STATUS_LABELS, applicantDisplayName } from '../types/recruitment'
 import { ArrowUpRight, ArrowRight } from 'lucide-react'
 
 // ─── Trooper weekly hours · logged by supervisors+, stored in Supabase ───────
@@ -128,6 +130,16 @@ export default function Dashboard() {
   // officers on leave — synced from LOA history rows (filed manually or via
   // approved PARs) with PAR fields as fallback for older records
   const loaRows = useModuleTable<LoaHistoryRow>('personnel_loa_history')
+  const applications = useModuleTable<ApplicationRow>('applications')
+  // live-refresh the pending-applications widget when a new application lands
+  useEffect(() => {
+    if (isDevelopmentMode) return
+    const ch = supabase
+      .channel('dashboard-applications')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'applications' }, () => void applications.refresh())
+      .subscribe()
+    return () => { void supabase.removeChannel(ch) }
+  }, [applications.refresh])
   const leaveData = useMemo(() => {
     if (!db) return []
     return db.personnel
@@ -165,6 +177,14 @@ export default function Dashboard() {
       .sort((a, b) => (a.submittedAt || '').localeCompare(b.submittedAt || ''))
       .slice(0, 6)
   }, [db])
+
+  // recently submitted applications still awaiting recruitment review
+  const pendingApplications = useMemo(() => {
+    return applications.rows
+      .filter((a) => a.status === 'pending_review')
+      .sort((a, b) => b.applied_at.localeCompare(a.applied_at))
+      .slice(0, 6)
+  }, [applications.rows])
 
   // entries for the current ISO week (week_start = Monday)
   const weekEntries = useMemo(
@@ -329,6 +349,31 @@ export default function Dashboard() {
               })}
             </div>
           </section>
+
+          {/* Recent applications awaiting review */}
+          {can(role, 'applications.view') && (
+            <section>
+              <SectionLabel right={<Link to="/applications" className="link text-[12px] inline-flex items-center gap-1">Applications <ArrowRight size={13} /></Link>}>
+                Applicants awaiting review
+              </SectionLabel>
+              <div className="card divide-y divide-lineSoft/70">
+                {pendingApplications.length === 0 && (
+                  <EmptyState title="No applications awaiting review" sub="New interview applications will appear here." />
+                )}
+                {pendingApplications.map((a) => (
+                  <Link key={a.id} to={`/applications/${a.id}`} className="flex items-center gap-4 px-5 py-3.5 hover:bg-ivory/40 transition-colors">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[13.5px] font-medium text-ink truncate">{applicantDisplayName(a)}</div>
+                      <div className="text-[12px] text-muted truncate">
+                        {a.discord_username ? `@${a.discord_username}` : '·'}{a.discord_id ? ` · ${a.discord_id}` : ''} · {formatDate((a.applied_at || '').slice(0, 10))}
+                      </div>
+                    </div>
+                    <StatusChip status={APPLICATION_STATUS_LABELS[a.status] || a.status} />
+                  </Link>
+                ))}
+              </div>
+            </section>
+          )}
         </div>
 
         {/* Right · leave, hours, discipline */}

@@ -10,20 +10,23 @@ import {
 } from '../lib/seed'
 import {
   updatePersonnel, addCareerEvent, addDisciplinaryRecord, addDocument,
-  addTrainingRecord, updateCadetRecord, graduateCadet, addMember, removeMember,
-  appointLeader, removeLeader, createPar,
+  addTrainingRecord, graduateCadet, addMember, removeMember,
+  appointLeader, removeLeader, createPar, issuedCallsigns,
 } from '../lib/actions'
 import {
   Personnel, CareerEventType, CAREER_EVENT_LABELS, PAR_TYPE_LABELS, ParType,
   Subdivision, ROLE_LABELS, isRankLabel,
 } from '../types'
 import { usePermissions } from '../lib/permissions'
-import { checkPersonnelAccess, insertModuleRow } from '../lib/moduleDb'
+import { checkPersonnelAccess, insertModuleRow, useModuleTable } from '../lib/moduleDb'
+import { FtoReportRow, FtoCadetChecklistRow, FtoChecklistItemRow } from '../types/fto'
+import { isFtoEvalItem } from '../lib/ftoGroups'
 import { supabase, isDevelopmentMode } from '../lib/supabase'
 import {
   CertificationsSection, PerformanceSection, LoaSection, HrNotesSection, AccessGrantsPanel,
 } from '../components/dossierSections'
 import { StatusChip, Field, Modal, Drawer, EmptyState, DefRow, GlideSelect, ComboOption } from '../components/ui'
+import FuseButton from '../components/FuseButton'
 import {
   ArrowLeft, Pencil, Plus, FileText, GraduationCap, Network, Scale,
   History, Stamp, ShieldCheck, Paperclip, Award, Star, Umbrella, Lock, UserX,
@@ -120,7 +123,7 @@ function EditPersonnelDrawer({ open, onClose, onSaved, p }: { open: boolean; onC
   // to anyone else can't be re-issued (this record's own number stays enabled)
   const cadetCallsignOptions = useMemo<ComboOption[] | null>(() => {
     if (p.kind !== 'cadet') return null
-    const used = new Set((db?.personnel || []).filter((x) => x.id !== p.id).map((x) => x.callsign).filter(Boolean))
+    const used = db ? issuedCallsigns(db, p.id) : new Set<string>()
     return Array.from({ length: 15 }, (_, i) => {
       const n = String(601 + i)
       const taken = used.has(n)
@@ -499,6 +502,11 @@ export default function Dossier() {
   const [sepOpen, setSepOpen] = useState(false)
   const loggedAccess = useRef<string | null>(null)
 
+  // FTO module data · powers the cadet training file tab
+  const ftoReports = useModuleTable<FtoReportRow>('fto_reports')
+  const ftoChecklists = useModuleTable<FtoCadetChecklistRow>('fto_cadet_checklists')
+  const ftoItems = useModuleTable<FtoChecklistItemRow>('fto_checklist_items')
+
   const p = db ? personById(db, id) : undefined
 
   // Resolve record-level access (self / HR / IA / Lead Command / grants).
@@ -529,7 +537,11 @@ export default function Dossier() {
   const sections = useMemo(() => {
     const base = [...SECTIONS]
     if (hasPerm('hr_notes.view')) base.push({ id: 'hr' as Section, label: 'HR notes', icon: Lock })
-    if (p?.kind === 'cadet') base.push({ id: 'cadet' as Section, label: 'Training file', icon: GraduationCap })
+    // Training file tab: active cadets and graduated ex-cadets (kind flips
+    // to officer on graduation but the cadet record + FTO data persist)
+    if (p && db?.cadetRecords.some((c) => c.personnelId === p.id)) {
+      base.push({ id: 'cadet' as Section, label: 'Training file', icon: GraduationCap })
+    }
     return base
   }, [p, hasPerm])
 
@@ -606,9 +618,18 @@ export default function Dossier() {
   const close = () => {
     if (closing) return
     setClosing(true)
+    // ex-cadets keep a cadet record after graduating (kind flips to officer)
+    // and live in the Cadet Graduates archive
+    const cr = db?.cadetRecords.find((c) => c.personnelId === p?.id)
+    const fallback = cr?.graduated ? '/cadet-graduates' : p?.kind === 'cadet' || cr ? '/cadets' : '/personnel'
     gsap.to('.dossier-panel', {
       opacity: 0, y: 30, rotateX: 5, scale: 0.97, duration: 0.32, ease: 'power2.in',
-      onComplete: () => navigate(p?.kind === 'cadet' ? '/cadets' : '/personnel'),
+      onComplete: () => {
+        // return to wherever the file was opened from; fall back to the
+        // cadet wall / graduates archive / personnel archive otherwise
+        if (((window.history.state as { idx?: number } | null)?.idx ?? 0) > 0) navigate(-1)
+        else navigate(fallback)
+      },
     })
   }
 
@@ -660,6 +681,24 @@ export default function Dossier() {
   const training = trainingFor(db, p.id)
   const cadet = db.cadetRecords.find((c) => c.personnelId === p.id)
   const fto = cadet?.ftoId ? personById(db, cadet.ftoId) : null
+
+  // FTO checklist + reports for this cadet (module tables, not the legacy store)
+  const cadetFtoChecklist = ftoChecklists.rows.find((c) => c.cadet_id === p.id) ?? null
+  const cadetFtoItems = cadetFtoChecklist
+    ? ftoItems.rows.filter((i) => i.checklist_id === cadetFtoChecklist.id && !isFtoEvalItem(i))
+    : []
+  const cadetFtoDone = cadetFtoItems.filter((i) => i.completed).length
+  const cadetFtoPct = cadetFtoItems.length ? Math.round((cadetFtoDone / cadetFtoItems.length) * 100) : 0
+  // final ride-along · 4 categories /10, 28/40 to pass (same rule as FtoChecklists)
+  const cadetFtoEvalItems = cadetFtoChecklist
+    ? ftoItems.rows.filter((i) => i.checklist_id === cadetFtoChecklist.id && isFtoEvalItem(i))
+    : []
+  const cadetEvalTotal = cadetFtoEvalItems.reduce((s, i) => s + (typeof i.score === 'number' ? i.score : 0), 0)
+  const cadetEvalScored = cadetFtoEvalItems.filter((i) => typeof i.score === 'number').length
+  const cadetEvalPassed = cadetFtoEvalItems.length > 0 && cadetEvalScored === cadetFtoEvalItems.length && cadetEvalTotal >= 28
+  const cadetFtoReports = ftoReports.rows
+    .filter((r) => r.cadet_id === p.id)
+    .sort((a, b) => b.report_date.localeCompare(a.report_date))
 
   return (
     <div ref={rootRef} data-lenis-prevent className="fixed inset-0 z-40 bg-paper overflow-y-auto">
@@ -895,7 +934,7 @@ export default function Dossier() {
               </div>
             )}
 
-            {section === 'cadet' && p.kind === 'cadet' && (
+            {section === 'cadet' && cadet && (
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
                 <div className="lg:col-span-1 space-y-6">
                   <div className="paper-doc rounded-xl p-6">
@@ -904,28 +943,47 @@ export default function Dossier() {
                     <DefRow label="Started" value={formatDate(cadet?.startedOn)} />
                     <DefRow label="FTO" value={fto ? `${fto.fullName} (#${fto.callsign})` : '·'} />
                     <DefRow label="Progress" value={cadet?.progress != null ? `${cadet.progress}%` : 'Not tracked'} />
+                    <DefRow
+                      label="FTO checklist"
+                      value={cadetFtoChecklist
+                        ? `${cadetFtoDone}/${cadetFtoItems.length} tasks · ${cadetFtoChecklist.status === 'completed' ? 'Complete' : `${cadetFtoPct}%`}`
+                        : 'Not generated'}
+                    />
+                    <DefRow label="FTO reports" value={cadetFtoReports.length || '·'} />
+                    <DefRow
+                      label="Ride-along eval"
+                      value={cadetFtoEvalItems.length === 0
+                        ? '·'
+                        : cadetEvalScored < cadetFtoEvalItems.length
+                          ? `In progress · ${cadetEvalTotal}/40`
+                          : `${cadetEvalPassed ? 'PASS' : 'NO PASS'} · ${cadetEvalTotal}/40`}
+                    />
                     <DefRow label="Graduation" value={cadet?.graduated ? formatDate(cadet.graduationDate) : 'Pending'} />
                   </div>
-                  {canEdit && !cadet?.graduated && (
-                    <button
-                      className="btn-primary w-full justify-center"
-                      onClick={() => {
-                        mutate((d) => graduateCadet(d, p.id, 'Officer'),
-                          { actor: userProfile?.display_name || 'System', action: 'cadet.graduate', entity: 'personnel', entityId: p.id, summary: `Graduated ${p.fullName} to officer` })
-                      }}
-                    >
-                      <GraduationCap size={15} /> Graduate to officer
-                    </button>
+                  {canEdit && !cadet?.graduated && cadetEvalPassed && (
+                    <FuseButton
+                      className="w-full"
+                      size="md"
+                      radius={8}
+                      label="Graduate to officer"
+                      doneLabel="Graduated"
+                      undoLabel="Undo"
+                      icon={<GraduationCap size={15} />}
+                      color="rgb(var(--c-cream))"
+                      background="rgb(var(--c-navy))"
+                      fuseColor="rgb(var(--c-cream))"
+                      fuse="bottom"
+                      fuseThickness={2}
+                      undoWindow={2500}
+                      commitOn="fuseEnd"
+                      onCommit={() => mutate((d) => graduateCadet(d, p.id, 'Officer'),
+                        { actor: userProfile?.display_name || 'System', action: 'cadet.graduate', entity: 'personnel', entityId: p.id, summary: `Graduated ${p.fullName} to officer` })}
+                    />
                   )}
-                  {canEdit && (
-                    <button className="btn-ghost w-full justify-center" onClick={() => {
-                      mutate((d) => {
-                        const f = prompt('Assign FTO (personnel id or callsign):')
-                        if (!f) return
-                        const target = d.personnel.find((x) => x.callsign === f || x.id === f)
-                        if (target) updateCadetRecord(d, p.id, { ftoId: target.id })
-                      })
-                    }}>Assign FTO</button>
+                  {canEdit && !cadet?.graduated && !cadetEvalPassed && (
+                    <p className="text-[11.5px] text-muted text-center">
+                      Graduation unlocks when the final ride-along passes (28/40).
+                    </p>
                   )}
                 </div>
                 <div className="lg:col-span-2">
@@ -951,6 +1009,59 @@ export default function Dossier() {
                       ))}
                     </div>
                   )}
+
+                  {/* FTO module data · checklist progress + ride-along reports */}
+                  <div className="mt-8">
+                    <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
+                      <div className="eyebrow">FTO training file</div>
+                      <div className="flex gap-2">
+                        <Link to={`/fto-checklists?cadet=${p.id}`} className="btn-ghost btn-sm">Open checklist →</Link>
+                        <Link to={`/fto-reports?cadet=${p.id}`} className="btn-ghost btn-sm">Open reports →</Link>
+                      </div>
+                    </div>
+
+                    {cadetFtoChecklist ? (
+                      <div className="paper-doc rounded-xl p-5 mb-4">
+                        <div className="flex items-center justify-between text-[12.5px] mb-2">
+                          <span className="font-semibold text-ink">Ride-along checklist</span>
+                          <span className="text-muted">{cadetFtoDone}/{cadetFtoItems.length} tasks · {cadetFtoPct}%</span>
+                        </div>
+                        <div className="h-1.5 bg-lineSoft rounded-full overflow-hidden">
+                          <div className="h-full bg-sage transition-all" style={{ width: `${cadetFtoPct}%` }} />
+                        </div>
+                        <div className="text-[11.5px] text-muted mt-2">
+                          {cadetFtoChecklist.status === 'completed' ? 'Checklist complete' : 'In progress'}
+                          {cadetFtoChecklist.assigned_fto_id ? ` · FTO ${personById(db, cadetFtoChecklist.assigned_fto_id)?.fullName || '·'}` : ''}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="paper-doc rounded-xl p-5 mb-4 text-[12.5px] text-muted">
+                        No FTO checklist generated yet · create one from a template on the FTO Checklists page.
+                      </div>
+                    )}
+
+                    {cadetFtoReports.length === 0 ? (
+                      <div className="text-[12.5px] text-muted px-1">No FTO reports on file for this cadet.</div>
+                    ) : (
+                      <div className="space-y-3">
+                        {cadetFtoReports.map((r) => {
+                          const covered = ftoItems.rows.filter((i) => i.report_id === r.id).length
+                          return (
+                            <div key={r.id} className="paper-doc rounded-xl p-5">
+                              <div className="flex items-center justify-between gap-3 flex-wrap">
+                                <span className="font-semibold text-ink text-[14px]">{r.session_label || 'Training report'}</span>
+                                <span className="text-[11px] font-mono text-muted">{formatDate(r.report_date)}</span>
+                              </div>
+                              <div className="text-[12px] text-muted mt-1">
+                                FTO: {r.fto_id ? personById(db, r.fto_id)?.fullName || '·' : '·'}{covered ? ` · ${covered} checklist item${covered === 1 ? '' : 's'} covered` : ''}
+                              </div>
+                              {r.observations && <p className="text-[12.5px] text-inkSoft mt-2 line-clamp-3">{r.observations}</p>}
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
             )}

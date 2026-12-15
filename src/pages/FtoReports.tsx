@@ -1,31 +1,77 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useModuleTable } from '../lib/moduleDb'
 import { usePermissions } from '../lib/permissions'
 import { useAuth } from '../contexts/AuthContext'
 import { useDatabase } from '../lib/store'
-import { FtoReportRow, FtoChecklistItemRow, FtoCadetChecklistRow, FTO_AREAS } from '../types/fto'
+import { FtoReportRow, FtoChecklistItemRow, FtoCadetChecklistRow, FtoChecklistTemplateRow, FtoChecklistTemplateItemRow, FTO_AREAS } from '../types/fto'
+import { useAutoProvisionChecklists } from '../lib/ftoProvision'
+import { groupFtoTasks } from '../lib/ftoGroups'
 import { PageHeader, Modal, Field, EmptyState } from '../components/ui'
 import { formatDate } from '../lib/seed'
+import { CadetListRow } from '../components/CadetListRow'
 import { ClipboardCheck, Plus, Pencil, FileText, CheckCircle2 } from 'lucide-react'
+import SpringCheck from '../components/SpringCheck'
 
 export default function FtoReports() {
   const reports = useModuleTable<FtoReportRow>('fto_reports')
   const checkItems = useModuleTable<FtoChecklistItemRow>('fto_checklist_items')
   const cadetChecklists = useModuleTable<FtoCadetChecklistRow>('fto_cadet_checklists')
+  const checklistTemplates = useModuleTable<FtoChecklistTemplateRow>('fto_checklist_templates')
+  const checklistTemplateItems = useModuleTable<FtoChecklistTemplateItemRow>('fto_checklist_template_items')
   const { db } = useDatabase()
   const { can } = usePermissions()
   const { userProfile, personnelId } = useAuth()
   const [selectedCadet, setSelectedCadet] = useState<string>('')
+  const [cadetQuery, setCadetQuery] = useState('')
+  const [searchParams] = useSearchParams()
   const [editing, setEditing] = useState<FtoReportRow | 'new' | null>(null)
   // checklist toggles made inside the report modal before a new report exists
   const [pendingToggles, setPendingToggles] = useState<Record<string, boolean>>({})
 
   const canManage = can('fto.reports.manage')
 
-  const cadets = useMemo(
-    () => db?.personnel.filter((p) => p.kind === 'cadet') ?? [],
-    [db]
-  )
+  // active cadets + graduated ex-cadets (their training files stay viewable)
+  // · sorted in-training first, then alphabetically
+  const cadets = useMemo(() => {
+    if (!db) return []
+    const gradIds = new Set(db.cadetRecords.filter((c) => c.graduated).map((c) => c.personnelId))
+    return db.personnel
+      .filter((p) => p.kind === 'cadet' || gradIds.has(p.id))
+      .sort((a, b) => Number(gradIds.has(a.id)) - Number(gradIds.has(b.id)) || a.fullName.localeCompare(b.fullName))
+  }, [db])
+
+  // search + split into in-training / graduated groups for the picker panel
+  const cadetGroups = useMemo(() => {
+    const q = cadetQuery.trim().toLowerCase()
+    const gradIds = new Set((db?.cadetRecords || []).filter((c) => c.graduated).map((c) => c.personnelId))
+    const match = (p: (typeof cadets)[number]) =>
+      !q || p.fullName.toLowerCase().includes(q) ||
+      (p.callsign || '').toLowerCase().includes(q) ||
+      (p.rank || '').toLowerCase().includes(q)
+    const active = cadets.filter((p) => !gradIds.has(p.id) && match(p))
+    const grads = cadets.filter((p) => gradIds.has(p.id) && match(p))
+    return { active, grads }
+  }, [cadets, cadetQuery, db])
+
+  // seed every cadet's checklist here too, so reports aren't blocked waiting
+  // for someone to open the checklists page first · needs checklists.manage
+  // (the permission the checklist RLS policies enforce)
+  useAutoProvisionChecklists({
+    canManage: can('fto.checklists.manage'),
+    personnelId,
+    cadets,
+    templates: checklistTemplates,
+    templateItems: checklistTemplateItems,
+    checklists: cadetChecklists,
+    items: checkItems,
+  })
+
+  // deep link: /fto-reports?cadet=<id> preselects a cadet (e.g. from a dossier)
+  useEffect(() => {
+    const cid = searchParams.get('cadet')
+    if (cid && cadets.some((c) => c.id === cid)) setSelectedCadet(cid)
+  }, [cadets, searchParams])
   const cadetReports = reports.rows
     .filter((r) => r.cadet_id === selectedCadet)
     .sort((a, b) => b.report_date.localeCompare(a.report_date))
@@ -71,29 +117,51 @@ export default function FtoReports() {
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
-        {/* cadet selector */}
+        {/* cadet selector · searchable grouped list */}
         <div className="lg:col-span-1">
-          <div className="eyebrow mb-3">Cadets</div>
-          <div className="card divide-y divide-lineSoft/60 max-h-[560px] overflow-y-auto">
-            {cadets.length === 0 && <div className="px-4 py-6 text-[13px] text-muted text-center">No cadets on record.</div>}
-            {cadets.map((c) => {
-              const count = reports.rows.filter((r) => r.cadet_id === c.id).length
-              return (
-                <button
-                  key={c.id}
-                  onClick={() => setSelectedCadet(c.id)}
-                  className={`w-full text-left px-4 py-3 flex items-center gap-3 transition-colors ${selectedCadet === c.id ? 'bg-accentSoft/60' : 'hover:bg-ivory/50'}`}
-                >
-                  <div className="w-8 h-8 rounded-full bg-navyDeep text-cream text-[11px] font-bold flex items-center justify-center shrink-0">
-                    {c.fullName.split(' ').map((n) => n[0]).slice(0, 2).join('')}
+          <div className="lg:sticky lg:top-4">
+            <div className="flex items-center justify-between mb-3">
+              <div className="eyebrow">Personnel</div>
+              <span className="text-[11px] text-muted">{cadetGroups.active.length + cadetGroups.grads.length} cadets</span>
+            </div>
+            <input
+              className="input mb-3"
+              placeholder="Search name, callsign, rank…"
+              value={cadetQuery}
+              onChange={(e) => setCadetQuery(e.target.value)}
+            />
+            {cadets.length === 0 ? (
+              <div className="text-[13px] text-muted px-1">No cadets on record.</div>
+            ) : cadetGroups.active.length + cadetGroups.grads.length === 0 ? (
+              <div className="text-[13px] text-muted px-1">No cadets match “{cadetQuery}”.</div>
+            ) : (
+              <div data-lenis-prevent className="space-y-4 max-h-[70vh] overflow-y-auto pr-1 overscroll-contain">
+                {([
+                  ['In training', cadetGroups.active],
+                  ['Graduated', cadetGroups.grads],
+                ] as const).map(([label, list]) => list.length === 0 ? null : (
+                  <div key={label}>
+                    <div className="text-[10px] font-semibold uppercase tracking-micro text-muted px-1 mb-1.5">
+                      {label} · {list.length}
+                    </div>
+                    <div className="space-y-2">
+                      {list.map((c) => {
+                        const count = reports.rows.filter((r) => r.cadet_id === c.id).length
+                        return (
+                          <CadetListRow
+                            key={c.id}
+                            p={c}
+                            meta={count ? `${count} report${count === 1 ? '' : 's'}` : 'No reports'}
+                            selected={selectedCadet === c.id}
+                            onSelect={() => setSelectedCadet(c.id)}
+                          />
+                        )
+                      })}
+                    </div>
                   </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[13px] font-semibold text-ink truncate">{c.fullName}</div>
-                    <div className="text-[11px] text-muted">{count} report{count === 1 ? '' : 's'}</div>
-                  </div>
-                </button>
-              )
-            })}
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
@@ -252,23 +320,46 @@ export function ReportModal({ open, initial, defaultFto, actor, linkedItems, tas
         </div>
         {taskItems && taskItems.length > 0 ? (
           <Field label="Areas evaluated · checklist items covered this session">
-            <div className="rounded-lg border border-lineSoft bg-ivory/40 p-2 max-h-52 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-x-2">
-              {taskItems.map((i) => {
-                const checked = itemChecked ? itemChecked(i) : i.completed
-                return (
-                  <label key={i.id} className="flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-ivory/70 cursor-pointer text-[12.5px] text-inkSoft">
-                    <input
-                      type="checkbox"
-                      className="accent-accent"
-                      checked={checked}
-                      disabled={!onItemToggle}
-                      onChange={() => onItemToggle?.(i)}
-                    />
-                    <span className={checked ? 'line-through text-muted' : ''}>{i.label}</span>
-                  </label>
-                )
-              })}
+            <div className="rounded-lg border border-lineSoft bg-ivory/40 p-3 max-h-72 overflow-y-auto space-y-4">
+              {groupFtoTasks(taskItems).map((g) => (
+                <div key={g.label}>
+                  <div className="eyebrow mb-1.5 px-1">{g.label}</div>
+                  <div className="space-y-1">
+                    {g.items.map((i) => {
+                      // already checked off on the real checklist → locked,
+                      // can't be toggled from a report session
+                      const locked = i.completed
+                      const checked = locked || (itemChecked ? itemChecked(i) : i.completed)
+                      const interactive = !locked && !!onItemToggle
+                      return (
+                        <div
+                          key={i.id}
+                          title={locked ? 'Already completed on the checklist' : undefined}
+                          className={`w-full flex items-center gap-2 rounded-lg border ${locked ? 'border-lineSoft/50 bg-surface/70 px-2.5 py-1' : 'border-transparent'} ${interactive ? 'hover:bg-ivory/70' : ''}`}
+                        >
+                          <SpringCheck
+                            className="flex-1"
+                            label={i.label}
+                            checked={checked}
+                            onChange={interactive ? () => onItemToggle?.(i) : undefined}
+                            disabled={!interactive}
+                            color="rgb(var(--c-inkSoft))"
+                            fillColor={locked ? 'rgb(var(--c-sage))' : 'rgb(var(--c-accent))'}
+                            checkColor="rgb(var(--c-surface))"
+                            boxSize={18}
+                            boxRadius={5}
+                            fontSize={12.5}
+                            doneOpacity={0.5}
+                          />
+                          {locked && <span className="chip bg-sageSoft/70 text-sage text-[9.5px] shrink-0">Done</span>}
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              ))}
             </div>
+            <div className="text-[10.5px] text-muted mt-1.5">Items already completed on the checklist are locked · check items here to cover them under this session's report.</div>
           </Field>
         ) : (
           <Field label="Areas evaluated">

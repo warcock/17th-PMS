@@ -62,6 +62,15 @@ const statusStyles: Record<string, string> = {
   Major: 'bg-brickSoft text-brick',
   Critical: 'bg-brickSoft text-brick border-brick/30',
   Vacant: 'bg-sand text-muted',
+  // applications (labels, as rendered by APPLICATION_STATUS_LABELS)
+  'Pending Review': 'bg-amberSoft text-amber',
+  'Accepted': 'bg-accentSoft text-accent',
+  'Interviewee': 'bg-navyDeep text-cream',
+  'Trainee': 'bg-sageSoft text-sage',
+  'Denied': 'bg-sand text-muted',
+  'Blacklisted': 'bg-brickSoft text-brick',
+  'Active Restriction': 'bg-brickSoft text-brick',
+  'Eligible to Reapply': 'bg-sageSoft text-sage',
 }
 
 const statusDot: Record<string, string> = {
@@ -81,6 +90,14 @@ const statusDot: Record<string, string> = {
   withdrawn: 'bg-muted',
   completed: 'bg-navyDeep',
   draft: 'bg-muted',
+  'Pending Review': 'bg-amber',
+  'Accepted': 'bg-accent',
+  'Interviewee': 'bg-navyDeep',
+  'Trainee': 'bg-sage',
+  'Denied': 'bg-muted',
+  'Blacklisted': 'bg-brick',
+  'Active Restriction': 'bg-brick',
+  'Eligible to Reapply': 'bg-sage',
 }
 
 export function StatusChip({ status, dot = false }: { status: string; dot?: boolean }) {

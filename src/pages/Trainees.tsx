@@ -1,22 +1,45 @@
 import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useModuleTable } from '../lib/moduleDb'
 import { usePermissions } from '../lib/permissions'
 import { useDatabase } from '../lib/store'
-import { TraineeQueueRow, TRAINEE_STATUS_LABELS, TraineeStatus, waitingDuration, timezoneLocalTime, utcOffsetLabel } from '../types/recruitment'
+import { useAuth } from '../contexts/AuthContext'
+import { supabase, isDevelopmentMode } from '../lib/supabase'
+import { addCareerEvent, assign_callsign_for_rank } from '../lib/actions'
+import { ApplicationStatus, TraineeQueueRow, TRAINEE_STATUS_LABELS, TraineeStatus, waitingDuration, timezoneLocalTime, utcOffsetLabel } from '../types/recruitment'
 import { PageHeader, Modal, Field, SearchInput, EmptyState, StatusChip, GlideSelect } from '../components/ui'
 import RubberSegment from '../components/RubberSegment'
 import { RS_FILTER_THEME } from './Pars'
 import { formatDate } from '../lib/seed'
 import { Plus, Play, CheckCircle2, UserX } from 'lucide-react'
 
+interface PipelineEntry {
+  id: string
+  name: string | null
+  discord_username: string | null
+  status: ApplicationStatus
+  applied_at: string
+  personnel_id: string | null
+  training_status: TraineeStatus | null
+}
+
+const PIPELINE_STAGES: { status: ApplicationStatus; label: string }[] = [
+  { status: 'pending_review', label: 'Pending review' },
+  { status: 'accepted', label: 'Accepted · interview pending' },
+  { status: 'interviewee', label: 'Interviewee' },
+  { status: 'trainee', label: 'Trainee' },
+]
+
 export default function Trainees() {
   const queue = useModuleTable<TraineeQueueRow>('trainee_queue')
-  const { db } = useDatabase()
+  const { db, mutate } = useDatabase()
+  const { userProfile } = useAuth()
   const { can } = usePermissions()
   const [q, setQ] = useState('')
   const [statusFilter, setStatusFilter] = useState('waiting')
   const [addOpen, setAddOpen] = useState(false)
   const [now, setNow] = useState(() => new Date())
+  const [pipeline, setPipeline] = useState<PipelineEntry[] | null>(null)
 
   const canManage = can('trainees.manage')
 
@@ -24,6 +47,24 @@ export default function Trainees() {
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 30000)
     return () => clearInterval(t)
+  }, [])
+
+  // recruitment pipeline — privacy-safe stage view (no questionnaire answers).
+  // Loaded via the recruitment_pipeline RPC; falls back to empty in dev mode
+  // or when the migration hasn't been applied yet.
+  useEffect(() => {
+    if (isDevelopmentMode) { setPipeline([]); return }
+    let alive = true
+    const load = async () => {
+      const { data, error } = await supabase.rpc('recruitment_pipeline')
+      if (alive && !error) setPipeline((data as PipelineEntry[] | null) ?? [])
+    }
+    void load()
+    const ch = supabase.channel('trainee-pipeline')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'applications' }, () => void load())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'trainee_queue' }, () => void load())
+      .subscribe()
+    return () => { alive = false; void supabase.removeChannel(ch) }
   }, [])
 
   const personName = (pid: string) => db?.personnel.find((x) => x.id === pid)?.fullName || pid
@@ -48,6 +89,32 @@ export default function Trainees() {
 
   const setStatus = async (t: TraineeQueueRow, status: TraineeStatus) => {
     const nowISO = new Date().toISOString()
+    // trainee → cadet · completing the queue entry enrolls them in the cadet
+    // program with a callsign from the 601–615 range and their assigned FTO
+    if (status === 'completed' && db) {
+      const person = db.personnel.find((x) => x.id === t.personnel_id)
+      if (person && person.kind === 'trainee') {
+        const actor = userProfile?.display_name || 'Staff'
+        const today = nowISO.slice(0, 10)
+        mutate((d) => {
+          const target = d.personnel.find((x) => x.id === t.personnel_id)
+          if (!target) return
+          target.kind = 'cadet'
+          target.rank = 'Cadet'
+          target.position = 'Cadet'
+          target.updatedAt = nowISO
+          d.cadetRecords.push({
+            id: `cr-${Date.now().toString(36)}`, personnelId: target.id, ftoId: t.assigned_fto_id,
+            startedOn: (t.started_at || t.completed_at || today).slice(0, 10),
+            progress: 0, graduationDate: null, graduated: false,
+          })
+          assign_callsign_for_rank(d, target.id, 'Cadet')
+          addCareerEvent(d, target.id, 'academy_enrollment', today, 'Enrolled in cadet program',
+            `Completed trainee queue${t.assigned_fto_id ? ` · FTO ${ftoName(t.assigned_fto_id)}` : ''}.`,
+            actor, { authority: actor })
+        }, { actor, action: 'trainee.complete', entity: 'personnel', entityId: person.id, summary: `Trainee ${person.fullName} enrolled as cadet` })
+      }
+    }
     await queue.update(t.id, {
       status,
       started_at: status === 'in_training' ? nowISO : t.started_at,
@@ -70,6 +137,50 @@ export default function Trainees() {
         <div className="card p-4"><div className="text-[11px] uppercase tracking-micro text-muted">In training</div><div className="font-serif text-[26px] font-semibold text-ink mt-1">{queue.rows.filter((t) => t.status === 'in_training').length}</div></div>
         <div className="card p-4"><div className="text-[11px] uppercase tracking-micro text-muted">Completed</div><div className="font-serif text-[26px] font-semibold text-ink mt-1">{queue.rows.filter((t) => t.status === 'completed').length}</div></div>
       </div>
+
+      {pipeline !== null && (
+        <div className="card p-5 mb-6">
+          <div className="flex items-baseline justify-between mb-4">
+            <div>
+              <div className="eyebrow">Recruitment pipeline</div>
+              <div className="text-[12px] text-muted mt-0.5">Applicants moving toward the academy · names only, no application details.</div>
+            </div>
+            {can('applications.view') && <Link to="/app/applications" className="text-[12px] text-sage hover:underline">Full applications →</Link>}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {PIPELINE_STAGES.map((stage) => {
+              const entries = pipeline.filter((p) => p.status === stage.status)
+              return (
+                <div key={stage.status} className="rounded-lg border border-lineSoft bg-ivory/40 p-3">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-micro text-muted">{stage.label}</span>
+                    <span className="text-[11px] font-semibold text-inkSoft">{entries.length}</span>
+                  </div>
+                  {entries.length === 0 ? (
+                    <div className="text-[12px] text-muted py-2">—</div>
+                  ) : (
+                    <ul className="space-y-1.5">
+                      {entries.map((p) => {
+                        const label = p.name || p.discord_username || 'Unknown applicant'
+                        return (
+                          <li key={p.id} className="flex items-center justify-between gap-2">
+                            {p.personnel_id ? (
+                              <Link to={`/app/personnel/${p.personnel_id}`} className="text-[13px] font-medium text-ink hover:text-sage truncate">{label}</Link>
+                            ) : (
+                              <span className="text-[13px] font-medium text-ink truncate">{label}</span>
+                            )}
+                            {p.training_status && <StatusChip status={TRAINEE_STATUS_LABELS[p.training_status]} />}
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
 
       <div className="sticky top-12 z-20 -mx-4 px-4 py-3 mb-5 bg-paper border-b border-lineSoft flex flex-wrap items-center gap-3 sm:-mx-6 sm:px-6">
         <SearchInput value={q} onChange={setQ} placeholder="Search trainees…" className="w-full sm:w-64" />
@@ -208,7 +319,7 @@ function AddTraineeModal({ open, onClose, existing, personnel, onSave }: {
             onChange={setPid}
           />
         </Field>
-        <Field label="Timezone (IANA)" hint="e.g. America/New_York, Europe/London, UTC+7"><input className="input" value={timezone} onChange={(e) => setTimezone(e.target.value)} placeholder="e.g. Europe/London" /></Field>
+        <Field label="Timezone" hint="e.g. UTC+7, UTC-5:30, Europe/London, America/New_York"><input className="input" value={timezone} onChange={(e) => setTimezone(e.target.value)} placeholder="e.g. UTC+7" /></Field>
         <Field label="Availability"><input className="input" value={availability} onChange={(e) => setAvailability(e.target.value)} placeholder="e.g. Weekday evenings UTC" /></Field>
         <Field label="Notes"><input className="input" value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
         <div className="flex justify-end gap-2">

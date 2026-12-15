@@ -94,10 +94,9 @@
 }
 
 .glide-select__menu {
-  position: absolute;
-  z-index: 20;
+  position: fixed;
+  z-index: 80;
   width: var(--gs-menu-w);
-  min-width: 100%;
   padding: 4px;
   border-radius: var(--gs-radius);
   background: var(--gs-surface);
@@ -118,22 +117,6 @@
 .glide-select__menu[data-state='closed'] {
   transition-duration: var(--gs-pop-out);
   pointer-events: none;
-}
-
-.glide-select__menu[data-side='bottom'] {
-  top: calc(100% + 6px);
-}
-
-.glide-select__menu[data-side='top'] {
-  bottom: calc(100% + 6px);
-}
-
-.glide-select__menu[data-align='left'] {
-  left: 0;
-}
-
-.glide-select__menu[data-align='right'] {
-  right: 0;
 }
 
 .glide-select__searchwrap {
@@ -172,7 +155,11 @@
   position: relative;
   display: grid;
   gap: 1px;
-  touch-action: none;
+  max-height: min(320px, 50vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  touch-action: pan-y;
 }
 
 .glide-select__pill {

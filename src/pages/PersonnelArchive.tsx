@@ -43,7 +43,12 @@ export function badgeCompare(a: Personnel, b: Personnel) {
 
 // ─── Folder card ─────────────────────────────────────────────────────────────
 
-export function FolderCard({ p, subs }: { p: Personnel; subs: string }) {
+export function FolderCard({ p, subs, selected, onSelect }: {
+  p: Personnel
+  subs: string
+  selected?: boolean
+  onSelect?: () => void
+}) {
   const rot = jitter(p.id, -1.3, 1.3)
   const dy = jitter(p.id + 'y', -3, 3)
   const statusColor =
@@ -53,12 +58,11 @@ export function FolderCard({ p, subs }: { p: Personnel; subs: string }) {
     p.kind === 'cadet' ? 'bg-accent' :
     p.status === 'Resigned' || p.status === 'Terminated' ? 'bg-muted' : 'bg-muted'
 
-  return (
-    <Link
-      to={`/personnel/${p.id}`}
-      className="mf-folder group relative block w-[172px] sm:w-[194px] xl:w-[204px] shrink-0 focus:outline-none"
-      style={{ transform: `rotate(${rot}deg) translateY(${dy}px)` }}
-    >
+  const cls = `mf-folder group relative block w-[172px] sm:w-[194px] xl:w-[204px] shrink-0 focus:outline-none ${selected ? 'outline outline-2 outline-accent outline-offset-2 rounded-md' : ''}`
+  const style = { transform: `rotate(${rot}deg) translateY(${dy}px)` }
+
+  const body = (
+    <>
       <div className="mf-back" />
       <div className="mf-sheet">
         <div className="mf-tab">
@@ -67,7 +71,7 @@ export function FolderCard({ p, subs }: { p: Personnel; subs: string }) {
         <div className="mf-body">
           <div className="flex items-center justify-between gap-2">
             <span className={`mf-dot ${statusColor}`} title={p.status} />
-            <span className="mf-kind">{p.kind === 'cadet' ? 'Cadet file' : 'Personnel file'}</span>
+            <span className="mf-kind">{p.kind === 'cadet' ? 'Cadet file' : p.kind === 'trainee' ? 'Trainee file' : 'Personnel file'}</span>
           </div>
           <div className="mf-stamp mt-2">San Andreas State Police</div>
           <div className="mf-name mt-1.5 line-clamp-2">{p.fullName}</div>
@@ -75,9 +79,22 @@ export function FolderCard({ p, subs }: { p: Personnel; subs: string }) {
           {(subs || p.position) && (
             <div className="mf-meta">{[subs, p.position].filter(Boolean).join(' · ')}</div>
           )}
-          <div className="absolute bottom-2.5 left-3.5 mf-status">{p.status}</div>
+          <div className="absolute bottom-2.5 left-3.5 mf-status">{selected ? 'Selected' : p.status}</div>
         </div>
       </div>
+    </>
+  )
+
+  if (onSelect) {
+    return (
+      <button type="button" onClick={onSelect} className={cls} style={style} aria-pressed={!!selected}>
+        {body}
+      </button>
+    )
+  }
+  return (
+    <Link to={`/personnel/${p.id}`} className={cls} style={style}>
+      {body}
     </Link>
   )
 }

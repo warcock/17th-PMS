@@ -1,15 +1,18 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useDatabase } from '../lib/store'
 import { useAuth } from '../contexts/AuthContext'
 import { isDevelopmentMode } from '../lib/supabase'
 import { PageHeader, Modal } from '../components/ui'
 import FuseButton from '../components/FuseButton'
-import { ROLE_LABELS, UserRole, ParType, PAR_TYPE_LABELS } from '../types'
-import { Download, Upload, RotateCcw, Database, ShieldCheck, FileJson } from 'lucide-react'
+import { PERMISSIONS, USER_ROLES, computePermissions, usePermissionMatrix } from '../lib/permissions'
+import { ROLE_LABELS, ParType, PAR_TYPE_LABELS } from '../types'
+import { Download, Upload, RotateCcw, Database, ShieldCheck, FileJson, Check, ArrowRight } from 'lucide-react'
 
 export default function Settings() {
   const { db, mutate, reset } = useDatabase()
   const { userProfile, role } = useAuth()
+  const { rules, loading: rulesLoading } = usePermissionMatrix()
   const [importOpen, setImportOpen] = useState(false)
   const [importText, setImportText] = useState('')
   const [importMsg, setImportMsg] = useState('')
@@ -46,17 +49,24 @@ export default function Settings() {
     }, { actor: userProfile?.display_name || 'System', action: 'settings.update', entity: 'system_settings', summary: `Toggled PAR type ${t}` })
   }
 
-  const permRows: Array<[string, UserRole]> = [
-    ['View personnel records', 'viewer'],
-    ['Edit personnel records', 'supervisor'],
-    ['View & manage disciplinary records', 'supervisor'],
-    ['Submit PARs', 'supervisor'],
-    ['Review PARs', 'command'],
-    ['Approve & complete PARs', 'command'],
-    ['Manage subdivisions', 'command'],
-    ['Manage ranks & system settings', 'admin'],
-    ['View audit log', 'supervisor'],
-  ]
+  // Effective permission set per role, resolved from the live rules table —
+  // same precedence as my_permissions()/computePermissions (admins implicit).
+  const roleMatrix = useMemo(() => {
+    if (!rules) return null
+    const map = new Map<string, Set<string>>()
+    for (const r of USER_ROLES) map.set(r, computePermissions(rules, r, null, []))
+    return map
+  }, [rules])
+
+  const permCategories = useMemo(() => {
+    const map = new Map<string, typeof PERMISSIONS>()
+    for (const p of PERMISSIONS) {
+      const list = map.get(p.category) ?? []
+      list.push(p)
+      map.set(p.category, list)
+    }
+    return [...map.entries()]
+  }, [])
 
   return (
     <div className="max-w-3xl">
@@ -127,25 +137,33 @@ export default function Settings() {
           <div className="eyebrow">Role &amp; permission matrix</div>
         </div>
         <div className="rounded-xl border border-lineSoft overflow-hidden">
-          <div className="overflow-x-auto">
-          <table className="w-full">
-            <tbody className="divide-y divide-lineSoft/60">
-              {permRows.map(([perm, min]) => (
-                <tr key={perm}>
-                  <td className="px-4 py-2.5 text-[13px] text-inkSoft">{perm}</td>
-                  <td className="px-4 py-2.5 text-right">
-                    <span className={`chip ${roleAtLeast(role, min) ? 'bg-sageSoft text-sage' : 'bg-sand text-muted'}`}>
-                      {ROLE_LABELS[min]}+
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          </div>
+          {rulesLoading || !roleMatrix ? (
+            <div className="px-4 py-6 text-[12.5px] text-muted text-center">Loading permission matrix…</div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full">
+                <thead>
+                  <tr className="border-b border-lineSoft bg-ivory/50">
+                    <th className="th">Permission</th>
+                    {USER_ROLES.map((r) => (
+                      <th key={r} className="th text-center">{ROLE_LABELS[r]}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-lineSoft/60">
+                  {permCategories.map(([category, perms]) => (
+                    <PermissionCategoryRows key={category} category={category} perms={perms} roleMatrix={roleMatrix} />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
-        <div className="mt-4 flex items-center gap-2 text-[11.5px] text-muted">
-          <FileJson size={13} /> Your role: <b className="text-inkSoft">{ROLE_LABELS[role]}</b> · enforced server-side via Supabase RLS in production.
+        <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11.5px] text-muted">
+          <span className="inline-flex items-center gap-1.5"><FileJson size={13} /> Your role: <b className="text-inkSoft">{ROLE_LABELS[role]}</b></span>
+          <span>·</span>
+          <span>Role-scope baseline · user and subdivision overrides apply on top</span>
+          <Link to="/permissions" className="link inline-flex items-center gap-1 ml-auto">Edit matrix <ArrowRight size={12} /></Link>
         </div>
       </section>
 
@@ -189,7 +207,36 @@ export default function Settings() {
   )
 }
 
-function roleAtLeast(have: UserRole, need: UserRole) {
-  const rank: Record<UserRole, number> = { viewer: 0, supervisor: 1, high_command: 2, command: 3, admin: 4 }
-  return rank[have] >= rank[need]
+function PermissionCategoryRows({ category, perms, roleMatrix }: {
+  category: string
+  perms: typeof PERMISSIONS
+  roleMatrix: Map<string, Set<string>>
+}) {
+  return (
+    <>
+      <tr className="bg-ivory/30">
+        <td colSpan={USER_ROLES.length + 1} className="px-4 py-2 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-muted">
+          {category}
+        </td>
+      </tr>
+      {perms.map((p) => (
+        <tr key={p.key} className="hover:bg-ivory/30 transition-colors">
+          <td className="px-4 py-2.5">
+            <div className="text-[13px] text-inkSoft font-medium">{p.label}</div>
+            <code className="text-[10.5px] font-mono text-muted">{p.key}</code>
+          </td>
+          {USER_ROLES.map((r) => {
+            const granted = roleMatrix.get(r)?.has(p.key) ?? false
+            return (
+              <td key={r} className="px-3 py-2.5 text-center">
+                {granted
+                  ? <Check size={14} className="inline text-sage" />
+                  : <span className="text-muted/50">·</span>}
+              </td>
+            )
+          })}
+        </tr>
+      ))}
+    </>
+  )
 }

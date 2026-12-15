@@ -1,6 +1,6 @@
 // ─── SASP Personnel Management System · domain model ─────────────────────────
 
-export type PersonnelKind = 'officer' | 'cadet'
+export type PersonnelKind = 'officer' | 'cadet' | 'trainee'
 export type PersonnelStatus =
   | 'Active'
   | 'LOA'

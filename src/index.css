@@ -158,6 +158,50 @@
     border-bottom: 1px solid rgb(var(--c-lineSoft));
   }
 
+  /* scroll-reveal · used by the public landing page */
+  .rv {
+    opacity: 0;
+    transform: translateY(18px);
+    transition:
+      opacity 0.6s ease,
+      transform 0.65s cubic-bezier(0.22, 0.61, 0.36, 1);
+    will-change: opacity, transform;
+  }
+  .rv.in {
+    opacity: 1;
+    transform: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .rv { opacity: 1; transform: none; transition: none; }
+    .hero-zoom { animation: none !important; transform: none !important; }
+  }
+
+  /* landing hero · slow settle on the backdrop photo */
+  .hero-zoom {
+    animation: heroZoom 7s cubic-bezier(0.22, 0.61, 0.36, 1) both;
+  }
+  @keyframes heroZoom {
+    from { transform: scale(1.06); }
+    to { transform: scale(1); }
+  }
+
+  /* view transitions · page morph on route change */
+  ::view-transition-old(root) {
+    animation: vt-out 0.22s cubic-bezier(0.4, 0, 1, 1) both;
+  }
+  ::view-transition-new(root) {
+    animation: vt-in 0.3s cubic-bezier(0, 0, 0.2, 1) both;
+  }
+  @keyframes vt-out {
+    to { opacity: 0; transform: scale(0.985) translateY(8px); }
+  }
+  @keyframes vt-in {
+    from { opacity: 0; transform: scale(1.015) translateY(-8px); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    ::view-transition-old(root), ::view-transition-new(root) { animation: none !important; }
+  }
+
   /* dossier document paper */
   .paper-doc {
     background: rgb(var(--c-surface));

@@ -100,7 +100,6 @@ export default function Pars() {
 
   return (
     <div>
-      <ParTabs active="overview" />
       <PageHeader
         eyebrow="Personnel Action Requests"
         title={canReview ? 'PAR register' : 'My requests'}

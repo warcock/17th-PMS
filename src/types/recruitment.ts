@@ -1,8 +1,8 @@
 // ─── Schema v2 recruitment row types (snake_case = table shape) ──────────────
 
 export type ApplicationStatus =
-  | 'submitted' | 'under_review' | 'awaiting_interview' | 'interview_scheduled'
-  | 'interview_completed' | 'accepted' | 'denied' | 'withdrawn'
+  | 'pending_review' | 'accepted' | 'interviewee' | 'trainee'
+  | 'denied' | 'blacklisted' | 'withdrawn'
 
 export interface ApplicationRow {
   id: string
@@ -80,19 +80,18 @@ export interface TraineeQueueRow {
 // ─── Labels & derived helpers ────────────────────────────────────────────────
 
 export const APPLICATION_STATUS_LABELS: Record<ApplicationStatus, string> = {
-  submitted: 'Submitted',
-  under_review: 'Under Review',
-  awaiting_interview: 'Awaiting Interview',
-  interview_scheduled: 'Interview Scheduled',
-  interview_completed: 'Interview Completed',
+  pending_review: 'Pending Review',
   accepted: 'Accepted',
+  interviewee: 'Interviewee',
+  trainee: 'Trainee',
   denied: 'Denied',
+  blacklisted: 'Blacklisted',
   withdrawn: 'Withdrawn',
 }
 
 export const APPLICATION_STATUS_ORDER: ApplicationStatus[] = [
-  'submitted', 'under_review', 'awaiting_interview', 'interview_scheduled',
-  'interview_completed', 'accepted', 'denied', 'withdrawn',
+  'pending_review', 'accepted', 'interviewee', 'trainee',
+  'denied', 'blacklisted', 'withdrawn',
 ]
 
 export const TRAINEE_STATUS_LABELS: Record<TraineeStatus, string> = {
@@ -116,19 +115,45 @@ export function waitingDuration(fromISO: string, now: Date = new Date()): string
   return `${months} month${months === 1 ? '' : 's'}`
 }
 
-/** Local time in an IANA timezone, e.g. "14:32". Empty string when invalid. */
+/** Parse "UTC+7" / "GMT-5:30" style offsets → minutes east of UTC. Null if not an offset. */
+function utcOffsetMinutes(tz: string): number | null {
+  const m = /^(?:UTC|GMT)\s*([+-])?(\d{1,2})(?::?(\d{2}))?$/i.exec(tz.trim())
+  if (!m) return null
+  const sign = m[1] === '-' ? -1 : 1
+  return sign * (parseInt(m[2], 10) * 60 + parseInt(m[3] || '0', 10))
+}
+
+/** Normalize an offset string to canonical "UTC+7" / "UTC-5:30". */
+function canonicalOffset(tz: string): string | null {
+  const mins = utcOffsetMinutes(tz)
+  if (mins === null) return null
+  const sign = mins < 0 ? '-' : '+'
+  const abs = Math.abs(mins)
+  const h = Math.floor(abs / 60)
+  const m = abs % 60
+  return `UTC${sign}${h}${m ? `:${String(m).padStart(2, '0')}` : ''}`
+}
+
+/** Local time in a timezone or UTC offset, e.g. "14:32". Empty when invalid. */
 export function timezoneLocalTime(tz: string, now: Date = new Date()): string {
   if (!tz) return ''
+  const off = utcOffsetMinutes(tz)
   try {
+    if (off !== null) {
+      return new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'UTC' })
+        .format(new Date(now.getTime() + off * 60000))
+    }
     return new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: tz }).format(now)
   } catch {
     return ''
   }
 }
 
-/** UTC offset label for an IANA timezone, e.g. "UTC+7" or "UTC-5". */
+/** UTC offset label for a timezone or offset string, e.g. "UTC+7" or "UTC-5". */
 export function utcOffsetLabel(tz: string, now: Date = new Date()): string {
   if (!tz) return ''
+  const canon = canonicalOffset(tz)
+  if (canon) return canon
   try {
     const parts = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'shortOffset' }).formatToParts(now)
     const name = parts.find((p) => p.type === 'timeZoneName')?.value || ''
@@ -136,6 +161,101 @@ export function utcOffsetLabel(tz: string, now: Date = new Date()): string {
   } catch {
     return ''
   }
+}
+
+export const IC_NAME_RESPONSE_KEY = 'In-city name (IC)'
+
+// Canonical question order matching the public /apply form. responses is a
+// jsonb column, which does not preserve insertion order, so the dossier sorts
+// by this list; unrecognized keys (older/alternate submissions) append after.
+// Keys are stored WITHOUT the "N." prefix — the number is added at render.
+export const APPLICATION_QUESTION_ORDER: string[] = [
+  'What is your Discord Name and ID?',
+  'What is your (Out of Character) Age?',
+  IC_NAME_RESPONSE_KEY,
+  'What region are you in? (North America / Europe / Asia etc…)',
+  'Timezone',
+  'Why do you want to join SASP?',
+  'Do you have any previous police roleplay experience? If so, please elaborate.',
+  'Do you have another character in city? If yes, is he/she a criminal or gang member? What is their name? If your soul is in a gang, what gang are they affiliated with?',
+  'Are you capable of recording your gameplay sessions? This is required for all officers.',
+  'You might be required to do an in City interview, do you accept that?',
+  'Do you accept RP over Ruleplay and Win conditions?',
+  'Do you understand that any Violation of Department rules will end your contract with us/Banned from the server?',
+  'Please explain what OOC, VDM, RDM, Meta-gaming, Power-gaming rules are?',
+]
+
+/** Strip a leading "N." question-number prefix from a stored response key. */
+export function normalizeApplicationQuestion(key: string): string {
+  return key.replace(/^\d+\.\s*/, '')
+}
+
+/** Application responses sorted in the order the questions were asked.
+ *  Keys are normalized (leading "N." stripped) so old and new submissions
+ *  match the same canonical labels. */
+export function orderedApplicationResponses(
+  responses: Record<string, string> | null | undefined,
+): [string, string][] {
+  const rank = (k: string) => {
+    const i = APPLICATION_QUESTION_ORDER.indexOf(normalizeApplicationQuestion(k))
+    return i === -1 ? APPLICATION_QUESTION_ORDER.length : i
+  }
+  return Object.entries(responses || {})
+    .filter(([, v]) => v)
+    .map(([k, v]) => [normalizeApplicationQuestion(k), v] as [string, string])
+    .sort((a, b) => rank(a[0]) - rank(b[0]))
+}
+
+// ─── Review flags ────────────────────────────────────────────────────────────
+// Question numbers match the public /apply form labels. Reviewers see these
+// answers highlighted in red on the dossier when they fail a sanity check.
+
+// Question number shown before each answer · keys are the normalized
+// (unnumbered) response labels. 'Timezone' is not a numbered form question.
+export const APPLICATION_QUESTION_NUMBERS: Record<string, string> = {
+  'What is your Discord Name and ID?': '1',
+  'What is your (Out of Character) Age?': '2',
+  [IC_NAME_RESPONSE_KEY]: '3',
+  'What region are you in? (North America / Europe / Asia etc…)': '4',
+  'Why do you want to join SASP?': '5',
+  'Do you have any previous police roleplay experience? If so, please elaborate.': '6',
+  'Do you have another character in city? If yes, is he/she a criminal or gang member? What is their name? If your soul is in a gang, what gang are they affiliated with?': '7',
+  'Are you capable of recording your gameplay sessions? This is required for all officers.': '8',
+  'You might be required to do an in City interview, do you accept that?': '9',
+  'Do you accept RP over Ruleplay and Win conditions?': '10',
+  'Do you understand that any Violation of Department rules will end your contract with us/Banned from the server?': '11',
+  'Please explain what OOC, VDM, RDM, Meta-gaming, Power-gaming rules are?': '12',
+}
+
+const YES_NO_KEYS = new Set([
+  'Are you capable of recording your gameplay sessions? This is required for all officers.',
+  'You might be required to do an in City interview, do you accept that?',
+  'Do you accept RP over Ruleplay and Win conditions?',
+  'Do you understand that any Violation of Department rules will end your contract with us/Banned from the server?',
+])
+
+const AGE_KEY = 'What is your (Out of Character) Age?'
+const REGION_KEY = 'What region are you in? (North America / Europe / Asia etc…)'
+const RULES_KEY = 'Please explain what OOC, VDM, RDM, Meta-gaming, Power-gaming rules are?'
+const REGION_OK = /north america|south america|central america|europe|asia|africa|oceania|antarctica/i
+
+/** Returns a red-flag reason when an answer fails a review sanity check. */
+export function applicationResponseFlag(key: string, value: string): string | null {
+  if (YES_NO_KEYS.has(key) && value.trim().toLowerCase() === 'no') return 'Must be Yes'
+  if (key === AGE_KEY) {
+    const n = parseInt(value, 10)
+    if (!isNaN(n) && n < 18) return 'Underage'
+  }
+  if (key === REGION_KEY && !REGION_OK.test(value)) return 'Invalid region'
+  if (key === RULES_KEY && value.trim().length < 120) return 'Possibly incomplete'
+  return null
+}
+
+/** Display name for an applicant — prefers the in-city (IC) name from the
+ *  questionnaire, falling back to the submitted Discord name. */
+export function applicantDisplayName(a: { applicant_name: string; responses?: Record<string, string> | null }): string {
+  const ic = a.responses?.[IC_NAME_RESPONSE_KEY] ?? a.responses?.['in_city_name']
+  return typeof ic === 'string' && ic.trim() ? ic.trim() : a.applicant_name
 }
 
 export const RESTRICTION_DAYS = 14

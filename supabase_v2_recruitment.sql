@@ -16,9 +16,9 @@ create table if not exists public.applications (
   age int,
   region text not null default '',
   timezone text not null default '',
-  status text not null default 'submitted'
-    check (status in ('submitted','under_review','awaiting_interview','interview_scheduled',
-                      'interview_completed','accepted','denied','withdrawn')),
+  status text not null default 'pending_review'
+    check (status in ('pending_review','accepted','interviewee','trainee',
+                      'denied','blacklisted','withdrawn')),
   responses jsonb not null default '{}'::jsonb,
   assigned_interviewer text not null default '',   -- personnel.id of interviewer
   final_decision text not null default '',
@@ -54,9 +54,11 @@ create table if not exists public.application_reviews (
 );
 create index if not exists apprev_app_idx on public.application_reviews(application_id);
 
--- ─── Interview reapplication blacklist (14-day restriction) ─────────────────
--- Denied applicants must wait 14 days before reapplying. eligible_on is
--- computed at denial time; remaining time is always derived from real dates.
+-- ─── Applicant blacklist (14-day reapplication restriction) ─────────────────
+-- Applicants who FAIL THE INTERVIEW are blacklisted for 14 days before they
+-- may reapply. Application-stage denials carry no restriction — they may
+-- reapply at any time. eligible_on is computed at denial time; remaining
+-- time is always derived from real dates.
 
 create table if not exists public.applicant_restrictions (
   id uuid primary key default gen_random_uuid(),

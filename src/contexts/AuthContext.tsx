@@ -11,6 +11,7 @@ interface AuthContextType {
   loading: boolean
   signIn: (email: string, password: string) => Promise<void>
   signOut: () => Promise<void>
+  resetPassword: (email: string) => Promise<void>
   isDevelopment: boolean
 }
 
@@ -43,14 +44,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setLoading(false)
     })
 
-    // Listen for auth changes
+    // Listen for auth changes · only real sign-in/out/profile changes matter.
+    // Token refreshes (which fire on window focus) are ignored so the app
+    // doesn't reload data every time the tab regains focus.
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user ?? null)
-      if (session?.user) {
-        fetchUserProfile(session.user.id)
-      } else {
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_IN' || event === 'USER_UPDATED') {
+        setUser(session?.user ?? null)
+        if (session?.user) fetchUserProfile(session.user.id)
+      } else if (event === 'SIGNED_OUT') {
+        setUser(null)
         setUserProfile(null)
         setPersonnelId(null)
         setRole('viewer')
@@ -93,6 +97,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (error) throw error
   }
 
+  const resetPassword = async (email: string) => {
+    if (isDevelopmentMode) return
+    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      redirectTo: `${window.location.origin}/login`,
+    })
+    if (error) throw error
+  }
+
   const signOut = async () => {
     if (isDevelopmentMode) {
       setUser(null)
@@ -115,6 +127,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         loading,
         signIn,
         signOut,
+        resetPassword,
         isDevelopment: isDevelopmentMode,
       }}
     >

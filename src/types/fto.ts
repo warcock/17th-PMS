@@ -44,7 +44,7 @@ export interface FtoCadetChecklistRow {
   cadet_id: string
   template_id: string | null
   assigned_fto_id: string | null
-  status: 'in_progress' | 'completed'
+  status: 'in_progress' | 'completed' | 'failed'
   created_at: string
   updated_at: string
 }

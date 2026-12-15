@@ -12,6 +12,7 @@ import {
   VacantPosition,
 } from '../types'
 import { nowISO, todayISO, personById, eventsFor } from './seed'
+import { callsignFor } from './callsignDirectory'
 
 let counter = 0
 function uid(prefix: string) {
@@ -213,14 +214,98 @@ export function updateCadetRecord(db: Database, personnelId: string, patch: Part
   if (c) Object.assign(c, patch)
 }
 
+// ─── Callsign ranges by rank ────────────────────────────────────────────────
+// Callsigns encode rank: cadets 601–615, troopers 521–540 / 501–520,
+// senior troopers 401–415, corporals 307–312, sergeants 301–306,
+// lieutenants 206–210, captains 201–205, commanders 104–106, exec 101–103.
+const CALLSIGN_RANGES: Array<{ match: RegExp; lo: number; hi: number }> = [
+  { match: /assistant chief/, lo: 102, hi: 102 },
+  { match: /deputy chief/, lo: 103, hi: 103 },
+  { match: /\bchief\b/, lo: 101, hi: 101 },
+  { match: /commander/, lo: 104, hi: 106 },
+  { match: /captain/, lo: 201, hi: 205 },
+  { match: /lieutenant/, lo: 206, hi: 210 },
+  { match: /sergeant/, lo: 301, hi: 306 },
+  { match: /corporal/, lo: 307, hi: 312 },
+  { match: /senior trooper/, lo: 401, hi: 415 },
+  { match: /trooper ii/, lo: 501, hi: 520 },
+  { match: /trooper|officer/, lo: 521, hi: 540 },
+  { match: /cadet/, lo: 601, hi: 615 },
+]
+
+function callsignRangeFor(rank: string): { lo: number; hi: number } | null {
+  const r = rank.toLowerCase()
+  const hit = CALLSIGN_RANGES.find((x) => x.match.test(r))
+  return hit ? { lo: hit.lo, hi: hit.hi } : null
+}
+
+/**
+ * Assign the lowest unissued callsign in the rank's range.
+ * Keeps the current callsign when it's already inside the target range;
+ * does nothing when the range is full or the rank has no range.
+ */
+/** Callsign numbers currently held · resigned/terminated release theirs. */
+export function issuedCallsigns(db: Database, excludePersonnelId?: string): Set<string> {
+  const out = new Set<string>()
+  for (const x of db.personnel) {
+    if (x.id === excludePersonnelId) continue
+    if (x.status === 'Resigned' || x.status === 'Terminated') continue
+    if (x.callsign) out.add(x.callsign)
+  }
+  for (const v of db.vacantPositions) {
+    if (v.callsign) out.add(v.callsign)
+  }
+  return out
+}
+
+export function assign_callsign_for_rank(db: Database, personnelId: string, newRank: string): void {
+  const p = personById(db, personnelId)
+  if (!p) return
+  const range = callsignRangeFor(newRank)
+  if (!range) return
+  const cur = parseInt(p.callsign || '', 10)
+  if (!isNaN(cur) && cur >= range.lo && cur <= range.hi) return
+  // issued = callsigns still held by serving personnel + vacant slots.
+  // resigned/terminated records release their number for reuse.
+  const issued = new Set<number>()
+  for (const x of db.personnel) {
+    if (x.status === 'Resigned' || x.status === 'Terminated') continue
+    const n = parseInt(x.callsign || '', 10)
+    if (!isNaN(n)) issued.add(n)
+  }
+  for (const v of db.vacantPositions) {
+    const n = parseInt(v.callsign || '', 10)
+    if (!isNaN(n)) issued.add(n)
+  }
+  for (let n = range.lo; n <= range.hi; n++) {
+    if (!issued.has(n)) {
+      p.callsign = String(n)
+      p.updatedAt = nowISO()
+      return
+    }
+  }
+}
+
 /** Convert a cadet into a sworn officer, preserving all history. */
 export function graduateCadet(db: Database, personnelId: string, rank = 'Officer'): Personnel | null {
   const p = personById(db, personnelId)
   if (!p || p.kind !== 'cadet') return null
   const cr = db.cadetRecords.find((c) => c.personnelId === personnelId)
   p.kind = 'officer'
-  p.rank = rank
+  // auto-assign callsign/rank from the roster directory (SASP Roster +
+  // SASP Cadets CSVs) · names not in either are ignored.
+  // Only officer-roster entries apply post-graduation — a 6xx cadet
+  // callsign is released so it can be re-issued to the next cadet.
+  const dir = callsignFor(p.fullName)
+  if (dir?.source === 'roster') {
+    p.callsign = dir.callsign
+    p.rank = dir.rank || rank
+  } else {
+    p.rank = rank
+  }
   p.status = 'Active'
+  // roster miss · fall back to the lowest unissued callsign in the new rank's range
+  assign_callsign_for_rank(db, personnelId, p.rank)
   p.updatedAt = nowISO()
   if (cr) {
     cr.graduated = true
@@ -391,6 +476,7 @@ export function completePar(db: Database, parId: string, actor: string): { ok: b
         addCareerEvent(db, p.id, 'promotion', now, `Promoted to ${newRank}`, par.reason, actor)
         p.rank = newRank
         p.updatedAt = nowISO()
+        assign_callsign_for_rank(db, p.id, newRank)
       }
       summary = newRank ? `Promoted ${p.fullName} to ${newRank}.` : `Promotion PAR for ${p.fullName} completed (rank unchanged · no target rank provided).`
       break
@@ -401,6 +487,7 @@ export function completePar(db: Database, parId: string, actor: string): { ok: b
         addCareerEvent(db, p.id, 'demotion', now, `Demoted to ${newRank}`, par.reason, actor)
         p.rank = newRank
         p.updatedAt = nowISO()
+        assign_callsign_for_rank(db, p.id, newRank)
       }
       summary = newRank ? `Demoted ${p.fullName} to ${newRank}.` : `Demotion PAR for ${p.fullName} completed (rank unchanged).`
       break
