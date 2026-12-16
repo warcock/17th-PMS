@@ -91,6 +91,10 @@ export default function Recruitment() {
   if (!user) {
     return (
       <div className="min-h-screen bg-navyDeep text-cream grain">
+        <div className="fixed inset-0 -z-10">
+          <img src="/login-bg.webp" alt="" className="w-full h-full object-cover" />
+          <div className="absolute inset-0 bg-navyDeep/70" />
+        </div>
         <header className="border-b border-cream/10 bg-navyDeep/60 backdrop-blur">
           <div className="max-w-5xl mx-auto px-5 h-16 flex items-center justify-between">
             <Link to="/" className="flex items-center gap-3">
@@ -122,6 +126,10 @@ export default function Recruitment() {
   if (error && !data) {
     return (
       <div className="min-h-screen bg-ivory text-ink grain">
+        <div className="fixed inset-0 -z-10">
+          <img src="/login-bg.webp" alt="" className="w-full h-full object-cover" />
+          <div className="absolute inset-0 bg-ivory/70" />
+        </div>
         <main className="max-w-2xl mx-auto px-5 py-16">
           <div className="card !rounded-md p-8 text-center">
             <div className="w-12 h-12 rounded-full bg-brickSoft text-brick flex items-center justify-center mx-auto mb-4"><AlertCircle size={22} /></div>
@@ -148,6 +156,11 @@ export default function Recruitment() {
 
   return (
     <div className="min-h-screen bg-ivory text-ink grain">
+      {/* backdrop · same precinct photo as the login/application pages */}
+      <div className="fixed inset-0 -z-10">
+        <img src="/login-bg.webp" alt="" className="w-full h-full object-cover" />
+        <div className="absolute inset-0 bg-ivory/70" />
+      </div>
       <header className="border-b border-lineSoft bg-surface/80 backdrop-blur sticky top-0 z-40">
         <div className="max-w-5xl mx-auto px-5 h-16 flex items-center justify-between">
           <Link to="/" className="flex items-center gap-3">
