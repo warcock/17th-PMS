@@ -1,39 +1,38 @@
 # Roster import report
 
-People imported: 30 (6 cadets, 24 officers)
-Subdivision-only records (file, no login): 1
-Vacant slots: 66
-Login accounts: 28
+People imported: 30 (5 cadets, 25 officers)
+Subdivision-only records (file, no login): 3
+Vacant slots: 68
+Login accounts: 27
 
 ## Credentials (email : password)
 
-Ajax Dichemson  ->  ajaxdichemson@sasp17th.com : 518202611202026   (role: command)
+Ajax Dichemson  ->  ajaxdichemson@sasp17th.com : 518202612112026   (role: command)
 Alan Grimshaw  ->  alangrimshaw@sasp17th.com : 12520261252026   (role: viewer)
 Alex Newton  ->  alexnewton@sasp17th.com : 1021202611272026   (role: viewer)
 Ben Clark  ->  benclark@sasp17th.com : 94202611272026   (role: supervisor)
-Bob Douglas  ->  bobdouglas@sasp17th.com : 1123202611232026   (role: viewer)
-Bobby Lays  ->  bobbylays@sasp17th.com : 1115202611162026   (role: viewer)
+Bob Douglas  ->  bobdouglas@sasp17th.com : 1210202612102026   (role: viewer)
+Bobby Lays  ->  bobbylays@sasp17th.com : 1115202612112026   (role: viewer)
 Daniel Pete  ->  danielpete@sasp17th.com : 41520268142026   (role: high_command)
 Deep Patel  ->  deeppatel@sasp17th.com : 418202611122026   (role: admin)
 Ethan Quimby  ->  ethanquimby@sasp17th.com : 103202611132026   (role: command)
-Garry Macoxmen  ->  garrymacoxmen@sasp17th.com : 106202611272026   (role: supervisor)
-Isaac Brownlee  ->  isaacbrownlee@sasp17th.com : 1113202611132026   (role: viewer)
+Garry Macoxmen  ->  garrymacoxmen@sasp17th.com : 106202612112026   (role: supervisor)
 Jackson Cole  ->  jacksoncole@sasp17th.com : 12520261252026   (role: viewer)
 Jacob Doberman  ->  jacobdoberman@sasp17th.com : 111520261242026   (role: viewer)
-Jake Wilder  ->  jakewilder@sasp17th.com : 518202611132026   (role: command)
-Jeff Watkins  ->  jeffwatkins@sasp17th.com : 828202611272026   (role: supervisor)
+Jake Wilder  ->  jakewilder@sasp17th.com : 518202612122026   (role: supervisor)
+Jeff Watkinss  ->  jeffwatkinss@sasp17th.com : 828202612112026   (role: command)
 John Preston  ->  johnpreston@sasp17th.com : 12520261252026   (role: viewer)
 Jordan Sanders  ->  jordansanders@sasp17th.com : 419202611132026   (role: command)
 Kay Stepz  ->  kaystepz@sasp17th.com : 82020269262026   (role: viewer)
-Kyra Murphy  ->  kyramurphy@sasp17th.com : 1021202611232026   (role: viewer)
-Landon Williams  ->  landonwilliams@sasp17th.com : 11620261242026   (role: viewer)
-Matt Irish  ->  mattirish@sasp17th.com : 61220261162026   (role: supervisor)
+Kyra Murphy  ->  kyramurphy@sasp17th.com : 1021202612112026   (role: viewer)
+Matt Irish  ->  mattirish@sasp17th.com : 612202612132026   (role: viewer)
 Min Jeeta  ->  minjeeta@sasp17th.com : 510202611132026   (role: supervisor)
-Raymond James  ->  raymondjames@sasp17th.com : 727202610302026   (role: supervisor)
+Nate Mercer  ->  natemercer@sasp17th.com : 1123202612112026   (role: viewer)
 Ryan McCracken  ->  ryanmccracken@sasp17th.com : 1123202611232026   (role: viewer)
 Tate Canoy  ->  tatecanoy@sasp17th.com : 530202611132026   (role: supervisor)
-Tommy Lows  ->  tommylows@sasp17th.com : 94202611272026   (role: supervisor)
-Tyrell Blackman  ->  tyrellblackman@sasp17th.com : 112920261252026   (role: viewer)
+Tommy Lows  ->  tommylows@sasp17th.com : 94202612112026   (role: supervisor)
+Tyrell Blackman  ->  tyrellblackman@sasp17th.com : 1129202612112026   (role: viewer)
+Wesley Conohan  ->  wesleyconohan@sasp17th.com : 1213202612132026   (role: viewer)
 Yvonne Charlotte  ->  yvonnecharlotte@sasp17th.com : 111720261242026   (role: supervisor)
 
 ## Warnings
@@ -52,19 +51,15 @@ Yvonne Charlotte  ->  yvonnecharlotte@sasp17th.com : 111720261242026   (role: su
 - Skipped (no callsign): Max Lengle [HSIU]
 - Skipped (no callsign): Garry McCoxmen [HSIU]
 - Skipped (no callsign): Eric Cartman [HSIU]
-- Skipped (no callsign): Thomas Badger [HSIU]
 - Skipped (no callsign): Hugh Hewitt [FTO]
 - Skipped (no callsign): Eric Cartman [FTO]
-- Skipped (no callsign): Thomas Badger [FTO]
-- Skipped (no callsign): Jeff Watkinss [FTO]
 - Skipped (no callsign): John Sumothe [FTO]
 - Skipped (no callsign): Anthony Mendez [FTO]
 - Skipped (no callsign): Eric Cartman [AIR-1]
 - Skipped (no callsign): Max Lengle [AIR-1]
-- No join/training date for Nate Mercer — login skipped
-- Isaac Brownlee: no promo date — password uses join date twice
+- Missing file: 17th Street LEO Roster_ - K-9.csv
+- Wesley Conohan: no promo date — password uses join date twice
 - John Preston: no promo date — password uses join date twice
 - Alan Grimshaw: no promo date — password uses join date twice
 - Jackson Cole: no promo date — password uses join date twice
-- Bob Douglas: no promo date — password uses join date twice
 - Ryan McCracken: no promo date — password uses join date twice
