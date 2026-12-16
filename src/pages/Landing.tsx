@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { supabase, isDevelopmentMode } from '../lib/supabase'
+import { useAuth } from '../contexts/AuthContext'
+import { fetchApplicantDashboard } from '../lib/discord'
 import {
   Landmark, Menu, X, ArrowRight, ShieldCheck, Users, Network, Star,
   ClipboardList, MessageSquare, UserCheck, FileCheck, ChevronDown, Mail,
@@ -67,6 +69,32 @@ export default function Landing() {
   const [scrolled, setScrolled] = useState(false)
   const [stats, setStats] = useState<DeptStats | null>(null)
   const [statsState, setStatsState] = useState<'loading' | 'ok' | 'error'>('loading')
+  const { user } = useAuth()
+  // Discord-authenticated applicant state · hides the OAuth button for signed-in
+  // applicants and surfaces an open application instead of a second Apply CTA.
+  const [applicant, setApplicant] = useState<{ open: boolean; label: string } | null>(null)
+
+  useEffect(() => {
+    if (isDevelopmentMode || !user) {
+      setApplicant(null)
+      return
+    }
+    let alive = true
+    fetchApplicantDashboard()
+      .then((d) => {
+        if (!alive) return
+        if (d.ok && d.profile) {
+          const open = (d.applications || []).find((a) => ['pending_review', 'interviewee'].includes(a.status))
+          setApplicant(open ? { open: true, label: open.status_label } : { open: false, label: '' })
+        } else {
+          setApplicant(null)
+        }
+      })
+      .catch(() => {
+        if (alive) setApplicant(null)
+      })
+    return () => { alive = false }
+  }, [user])
 
 
   useEffect(() => {
@@ -179,13 +207,40 @@ export default function Landing() {
             </Reveal>
             <Reveal immediate delay={340}>
               <div className="mt-9 flex flex-wrap items-center gap-3">
-                <DiscordAuthButton returnTo="/recruitment" label="Continue with Discord" />
-                <Link to="/apply" className="inline-flex items-center gap-2 border border-cream/35 text-cream font-medium text-[13.5px] px-6 py-3 rounded-md hover:bg-cream/10 transition-colors">
-                  Apply for Interview <ArrowRight size={15} />
-                </Link>
-                <a href="#about" className="inline-flex items-center gap-2 border border-cream/35 text-cream font-medium text-[13.5px] px-6 py-3 rounded-md hover:bg-cream/10 transition-colors">
-                  Learn About SASP
-                </a>
+                {applicant?.open ? (
+                  <>
+                    <Link to="/recruitment" className="inline-flex items-center gap-2 bg-cream text-navyDeep font-semibold text-[13.5px] px-6 py-3 rounded-md hover:bg-white transition-colors">
+                      Track application · {applicant.label} <ArrowRight size={15} />
+                    </Link>
+                    <Link to="/apply" className="inline-flex items-center gap-2 border border-cream/35 text-cream font-medium text-[13.5px] px-6 py-3 rounded-md hover:bg-cream/10 transition-colors">
+                      Application details
+                    </Link>
+                  </>
+                ) : user && !isDevelopmentMode ? (
+                  <>
+                    <Link to="/apply" className="inline-flex items-center gap-2 bg-cream text-navyDeep font-semibold text-[13.5px] px-6 py-3 rounded-md hover:bg-white transition-colors">
+                      Apply for Interview <ArrowRight size={15} />
+                    </Link>
+                    {applicant && (
+                      <Link to="/recruitment" className="inline-flex items-center gap-2 border border-cream/35 text-cream font-medium text-[13.5px] px-6 py-3 rounded-md hover:bg-cream/10 transition-colors">
+                        Applicant dashboard
+                      </Link>
+                    )}
+                    <a href="#about" className="inline-flex items-center gap-2 border border-cream/35 text-cream font-medium text-[13.5px] px-6 py-3 rounded-md hover:bg-cream/10 transition-colors">
+                      Learn About SASP
+                    </a>
+                  </>
+                ) : (
+                  <>
+                    <DiscordAuthButton returnTo="/recruitment" label="Continue with Discord" />
+                    <Link to="/apply" className="inline-flex items-center gap-2 border border-cream/35 text-cream font-medium text-[13.5px] px-6 py-3 rounded-md hover:bg-cream/10 transition-colors">
+                      Apply for Interview <ArrowRight size={15} />
+                    </Link>
+                    <a href="#about" className="inline-flex items-center gap-2 border border-cream/35 text-cream font-medium text-[13.5px] px-6 py-3 rounded-md hover:bg-cream/10 transition-colors">
+                      Learn About SASP
+                    </a>
+                  </>
+                )}
               </div>
             </Reveal>
           </div>
@@ -328,13 +383,41 @@ export default function Landing() {
               <div className="text-[11px] font-semibold uppercase tracking-micro text-cream/50 mb-3">Ready to apply?</div>
               <h3 className="font-serif text-[22px] font-semibold mb-2">Interview applications are open</h3>
               <p className="text-[13px] text-cream/60 leading-relaxed mb-6">
-                Sign in with Discord and verify SASP server membership to view your applicant dashboard or submit an interview application.
+                {applicant?.open
+                  ? 'Your application is already in the recruitment pipeline — track its status from your dashboard.'
+                  : user && !isDevelopmentMode
+                    ? 'Submit an interview application or check your applicant dashboard.'
+                    : 'Sign in with Discord and verify SASP server membership to view your applicant dashboard or submit an interview application.'}
               </p>
               <div className="flex flex-wrap gap-3">
-                <DiscordAuthButton returnTo="/recruitment" label="Continue with Discord" />
-                <Link to="/apply" className="inline-flex items-center gap-2 border border-cream/35 text-cream font-medium text-[13.5px] px-6 py-3 rounded-md hover:bg-cream/10 transition-colors">
-                  Apply for Interview <ArrowRight size={15} />
-                </Link>
+                {applicant?.open ? (
+                  <>
+                    <Link to="/recruitment" className="inline-flex items-center gap-2 bg-cream text-navyDeep font-semibold text-[13.5px] px-6 py-3 rounded-md hover:bg-white transition-colors">
+                      Track application · {applicant.label} <ArrowRight size={15} />
+                    </Link>
+                    <Link to="/apply" className="inline-flex items-center gap-2 border border-cream/35 text-cream font-medium text-[13.5px] px-6 py-3 rounded-md hover:bg-cream/10 transition-colors">
+                      Application details
+                    </Link>
+                  </>
+                ) : user && !isDevelopmentMode ? (
+                  <>
+                    <Link to="/apply" className="inline-flex items-center gap-2 bg-cream text-navyDeep font-semibold text-[13.5px] px-6 py-3 rounded-md hover:bg-white transition-colors">
+                      Apply for Interview <ArrowRight size={15} />
+                    </Link>
+                    {applicant && (
+                      <Link to="/recruitment" className="inline-flex items-center gap-2 border border-cream/35 text-cream font-medium text-[13.5px] px-6 py-3 rounded-md hover:bg-cream/10 transition-colors">
+                        Applicant dashboard
+                      </Link>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <DiscordAuthButton returnTo="/recruitment" label="Continue with Discord" />
+                    <Link to="/apply" className="inline-flex items-center gap-2 border border-cream/35 text-cream font-medium text-[13.5px] px-6 py-3 rounded-md hover:bg-cream/10 transition-colors">
+                      Apply for Interview <ArrowRight size={15} />
+                    </Link>
+                  </>
+                )}
               </div>
             </div>
             </Reveal>
