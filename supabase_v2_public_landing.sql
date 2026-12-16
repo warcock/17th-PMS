@@ -36,6 +36,47 @@ $$;
 revoke all on function public.public_department_stats() from public;
 grant execute on function public.public_department_stats() to anon, authenticated;
 
+-- ─── Public roster ──────────────────────────────────────────────────────────
+-- Active personnel only, and only the fields a public roster card needs:
+-- name, badge number (callsign), rank, and kind for grouping. No emails,
+-- Discord handles, subdivision assignments, or private fields are exposed.
+
+create or replace function public.public_roster()
+returns jsonb
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'name',     p.full_name,
+    'callsign', p.callsign,
+    'rank',     coalesce(nullif(p.rank, ''), nullif(p.position, ''), ''),
+    'kind',     p.kind,
+    'status',   p.status,
+    -- mirrors the command bands used by the internal personnel archive
+    -- (PersonnelArchive BANDS) so the public roster separates identically
+    'group',    case
+                  when p.kind = 'cadet' then 'cadets'
+                  when p.rank in ('Chief', 'Deputy Chief', 'Assistant Chief', 'Commander') then 'lead'
+                  when p.rank in ('Captain', 'Lieutenant') then 'high'
+                  when p.rank in ('Sergeant', 'Corporal', 'Detective') then 'supervisors'
+                  when p.rank = 'Senior Trooper' then 'senior'
+                  when p.rank = 'Trooper II' then 'trooper2'
+                  when p.rank in ('Trooper', 'Officer') then 'troopers'
+                  else 'other'
+                end
+  ) order by
+    nullif(regexp_replace(coalesce(p.callsign, ''), '\D', '', 'g'), '')::bigint asc nulls last,
+    p.full_name), '[]'::jsonb)
+  from public.personnel p
+  where p.kind <> 'trainee'
+    and p.status not in ('Resigned', 'Terminated');
+$$;
+
+revoke all on function public.public_roster() from public;
+grant execute on function public.public_roster() to anon, authenticated;
+
 -- ─── Public application submission ──────────────────────────────────────────
 -- Validates the official SASP application questions server-side, blocks
 -- applicants under an active interview-failure blacklist, blocks duplicate

@@ -1,8 +1,26 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { exchangeDiscordSession } from '../lib/discord'
+import { exchangeDiscordSession, DiscordSessionExchange } from '../lib/discord'
 import { supabase } from '../lib/supabase'
-import { Landmark, AlertCircle, Loader2 } from 'lucide-react'
+import { Landmark, AlertCircle } from 'lucide-react'
+import { Spinner } from '../components/ui/spinner'
+
+// Session codes are single-use. React StrictMode double-invokes effects in
+// dev, which would consume the code twice — share one exchange promise per
+// code and cache the resulting session so a refresh can't re-spend it.
+const exchangePromises = new Map<string, Promise<DiscordSessionExchange>>()
+
+function sessionCacheKey(code: string): string {
+  return `discord_session_${code}`
+}
+
+async function applySession(session: DiscordSessionExchange): Promise<string | null> {
+  const { error } = await supabase.auth.setSession({
+    access_token: session.access_token!,
+    refresh_token: session.refresh_token!,
+  })
+  return error ? error.message : null
+}
 
 export default function DiscordCallback() {
   const [params] = useSearchParams()
@@ -25,21 +43,47 @@ export default function DiscordCallback() {
         setBusy(false)
         return
       }
+
+      // Already exchanged (StrictMode remount or refresh) · reuse cached session.
       try {
-        const session = await exchangeDiscordSession(code)
+        const cached = window.sessionStorage.getItem(sessionCacheKey(code))
+        if (cached) {
+          const session = JSON.parse(cached) as DiscordSessionExchange
+          const err = await applySession(session)
+          if (!alive) return
+          if (err) {
+            setError(err)
+            setBusy(false)
+            return
+          }
+          navigate(session.next || '/recruitment', { replace: true })
+          return
+        }
+      } catch { /* corrupted cache · fall through to exchange */ }
+
+      let exchangePromise = exchangePromises.get(code)
+      if (!exchangePromise) {
+        exchangePromise = exchangeDiscordSession(code)
+        exchangePromises.set(code, exchangePromise)
+        const cleanup = () => exchangePromises.delete(code)
+        exchangePromise.then(cleanup, cleanup)
+      }
+
+      try {
+        const session = await exchangePromise
         if (!alive) return
         if (!session.ok || !session.access_token || !session.refresh_token) {
           setError(session.error || 'Discord sign-in failed.')
           setBusy(false)
           return
         }
-        const { error: sessionError } = await supabase.auth.setSession({
-          access_token: session.access_token,
-          refresh_token: session.refresh_token,
-        })
+        try {
+          window.sessionStorage.setItem(sessionCacheKey(code), JSON.stringify(session))
+        } catch { /* storage unavailable */ }
+        const sessionError = await applySession(session)
         if (!alive) return
         if (sessionError) {
-          setError(sessionError.message || 'Could not start your recruitment session.')
+          setError(sessionError)
           setBusy(false)
           return
         }
@@ -63,7 +107,7 @@ export default function DiscordCallback() {
         </div>
         {busy ? (
           <>
-            <Loader2 size={22} className="mx-auto mb-4 animate-spin text-accent" />
+            <Spinner className="mx-auto mb-4 h-[22px] w-[22px] text-accent" />
             <div className="text-[15px] font-semibold">Finishing Discord sign-in…</div>
             <div className="text-[12.5px] text-muted mt-1">Verifying your SASP Discord membership.</div>
           </>

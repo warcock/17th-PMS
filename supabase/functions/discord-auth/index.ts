@@ -42,12 +42,42 @@ function appBaseUrl(req: Request): string {
   return (configured || requestOrigin(req)).replace(/\/+$/, '')
 }
 
-// Discord redirects the browser to the FRONTEND origin so the consent screen
-// shows the public site domain (e.g. 17th-pms.vercel.app) instead of
-// *.supabase.co. The frontend /auth/discord/callback route forwards code+state
-// to this function's ?action=callback endpoint.
-function redirectUri(req: Request): string {
-  return optionalEnv('DISCORD_REDIRECT_URI') || `${appBaseUrl(req)}/auth/discord/callback`
+// Local development override · when the flow starts from a localhost origin
+// (explicit ?site= param from the frontend, or Origin/Referer header), keep
+// the whole OAuth round-trip on localhost instead of bouncing the developer
+// to the production APP_BASE_URL.
+function localhostBaseParam(value: string | null): string | null {
+  if (!value) return null
+  try {
+    const u = new URL(value)
+    if ((u.protocol === 'http:' || u.protocol === 'https:') &&
+        (u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '[::1]')) {
+      return `${u.protocol}//${u.host}`
+    }
+  } catch { /* malformed value */ }
+  return null
+}
+
+function localhostOrigin(req: Request): string | null {
+  for (const header of [req.headers.get('origin'), req.headers.get('referer')]) {
+    if (!header) continue
+    try {
+      const u = new URL(header)
+      if ((u.protocol === 'http:' || u.protocol === 'https:') &&
+          (u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '[::1]')) {
+        return `${u.protocol}//${u.host}`
+      }
+    } catch { /* malformed header */ }
+  }
+  return null
+}
+
+function siteBaseUrl(req: Request): string {
+  return (localhostOrigin(req) || appBaseUrl(req)).replace(/\/+$/, '')
+}
+
+function callbackUriFor(base: string): string {
+  return optionalEnv('DISCORD_REDIRECT_URI') || `${base}/auth/discord/callback`
 }
 
 function safeReturnTo(value: string | null): string {
@@ -56,7 +86,7 @@ function safeReturnTo(value: string | null): string {
 }
 
 function authErrorRedirect(req: Request, code: string): Response {
-  return redirect(`${appBaseUrl(req)}/auth/discord?error=${encodeURIComponent(code)}`)
+  return redirect(`${siteBaseUrl(req)}/auth/discord?error=${encodeURIComponent(code)}`)
 }
 
 async function readJson(req: Request): Promise<any> {
@@ -78,9 +108,11 @@ async function start(req: Request, url: URL): Promise<Response> {
   const state = randomToken(24)
   const stateHash = await sha256Hex(state)
   const returnTo = safeReturnTo(url.searchParams.get('return_to'))
+  const base = localhostBaseParam(url.searchParams.get('site')) || siteBaseUrl(req)
   const { error } = await supabase.from('discord_oauth_states').insert({
     state_hash: stateHash,
     return_to: returnTo,
+    app_base_url: base,
     created_ip: ip,
     expires_at: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
   })
@@ -88,20 +120,20 @@ async function start(req: Request, url: URL): Promise<Response> {
 
   const authorize = new URL(DISCORD_AUTHORIZE_URL)
   authorize.searchParams.set('client_id', env('DISCORD_CLIENT_ID'))
-  authorize.searchParams.set('redirect_uri', redirectUri(req))
+  authorize.searchParams.set('redirect_uri', callbackUriFor(base))
   authorize.searchParams.set('response_type', 'code')
   authorize.searchParams.set('scope', 'identify guilds.members.read')
   authorize.searchParams.set('state', state)
   return redirect(authorize.toString())
 }
 
-async function exchangeDiscordCode(req: Request, code: string): Promise<{ me: any; token: any }> {
+async function exchangeDiscordCode(code: string, callbackUrl: string): Promise<{ me: any; token: any }> {
   const body = new URLSearchParams({
     client_id: env('DISCORD_CLIENT_ID'),
     client_secret: env('DISCORD_CLIENT_SECRET'),
     grant_type: 'authorization_code',
     code,
-    redirect_uri: redirectUri(req),
+    redirect_uri: callbackUrl,
   })
   const tokenRes = await fetch(DISCORD_TOKEN_URL, {
     method: 'POST',
@@ -200,10 +232,11 @@ async function ensureProfileAndSessionCode(
     last_authenticated_at: now,
     updated_at: now,
   }, { onConflict: 'discord_user_id' })
-    .select('id')
+    .select('id, personnel_id')
     .single()
   if (profileError) throw profileError
   const profileId = profileRow?.id || null
+  const linkedPersonnelId = (profileRow as any)?.personnel_id || null
 
   // OAuth tokens are stored service-role only (applicant_discord_tokens has no
   // client policies) so later membership re-checks can reuse them.
@@ -219,6 +252,16 @@ async function ensureProfileAndSessionCode(
     if (tokenError) throw tokenError
   }
 
+  // If this Discord identity resolves to a personnel record, mirror the link
+  // and grant the applicant auth user a staff user_profiles row so Discord
+  // sign-in works as full SSO (no password needed). Failures here must not
+  // block the applicant login itself.
+  try {
+    await ensurePersonnelAccess(supabase, discordId, me.username, supabaseUserId, profileId, linkedPersonnelId)
+  } catch (error) {
+    console.error('Discord personnel SSO link failed', error)
+  }
+
   const sessionCode = randomToken(32)
   const sessionHash = await sha256Hex(sessionCode)
   const { error: sessionError } = await supabase.from('discord_session_codes').insert({
@@ -229,6 +272,94 @@ async function ensureProfileAndSessionCode(
   })
   if (sessionError) throw sessionError
   return sessionCode
+}
+
+const ROLE_RANK: Record<string, number> = { admin: 4, command: 3, high_command: 2, supervisor: 1, viewer: 0 }
+
+function normalizeDiscordName(value: string): string {
+  return (value || '').trim().replace(/^@+/, '').toLowerCase()
+}
+
+// Resolves the authenticated Discord user to a personnel record and grants the
+// applicant auth user a staff user_profiles row, making Discord sign-in a full
+// SSO into the PMS. Link precedence: applicant_profiles.personnel_id (set by
+// conversion/staff), personnel_private.discord_user_id (immutable), then
+// personnel_private.discord_username (case-insensitive fallback).
+async function ensurePersonnelAccess(
+  supabase: SupabaseClient,
+  discordId: string,
+  discordUsername: string,
+  supabaseUserId: string,
+  profileId: string | null,
+  linkedPersonnelId: string | null,
+): Promise<void> {
+  let personnelId: string | null = linkedPersonnelId || null
+
+  const { data: privRows, error: privError } = await supabase
+    .from('personnel_private')
+    .select('personnel_id, discord_username, discord_user_id')
+  if (privError) throw privError
+
+  const rows = privRows || []
+  if (!personnelId) {
+    personnelId = rows.find((r: any) => r.discord_user_id === discordId)?.personnel_id || null
+  }
+  const uname = normalizeDiscordName(discordUsername)
+  if (!personnelId && uname) {
+    const matches = rows
+      .filter((r: any) => normalizeDiscordName(r.discord_username) === uname)
+      .map((r: any) => r.personnel_id)
+    if (matches.length > 1) {
+      // Ambiguous username (e.g. stale duplicate records) — prefer officers.
+      const { data: kinds, error: kindError } = await supabase
+        .from('personnel')
+        .select('id, kind')
+        .in('id', matches)
+      if (kindError) throw kindError
+      personnelId = (kinds || []).find((k: any) => k.kind === 'officer')?.id || matches[0]
+    } else {
+      personnelId = matches[0] || null
+    }
+  }
+  if (!personnelId) return
+
+  // Persist the link both directions so later lookups resolve instantly.
+  if (profileId) {
+    await supabase.from('applicant_profiles')
+      .update({ personnel_id: personnelId })
+      .eq('id', profileId)
+      .is('personnel_id', null)
+  }
+  await supabase.from('personnel_private')
+    .update({ discord_user_id: discordId })
+    .eq('personnel_id', personnelId)
+    .is('discord_user_id', null)
+
+  // Inherit the highest role held by any existing staff account for this
+  // personnel record; default to viewer when none exists yet.
+  const { data: roleRows, error: roleError } = await supabase
+    .from('user_profiles')
+    .select('role')
+    .eq('personnel_id', personnelId)
+  if (roleError) throw roleError
+  const role = (roleRows || [])
+    .map((r: any) => r.role)
+    .sort((a: string, b: string) => (ROLE_RANK[b] ?? 0) - (ROLE_RANK[a] ?? 0))[0] || 'viewer'
+
+  const { data: person, error: personError } = await supabase
+    .from('personnel')
+    .select('full_name')
+    .eq('id', personnelId)
+    .maybeSingle()
+  if (personError) throw personError
+
+  const { error: upsertError } = await supabase.from('user_profiles').upsert({
+    user_id: supabaseUserId,
+    personnel_id: personnelId,
+    role,
+    display_name: person?.full_name || discordUsername || 'Personnel',
+  }, { onConflict: 'user_id' })
+  if (upsertError) throw upsertError
 }
 
 async function callback(req: Request, url: URL): Promise<Response> {
@@ -247,7 +378,7 @@ async function callback(req: Request, url: URL): Promise<Response> {
   const stateHash = await sha256Hex(state)
   const { data: stateRow, error: stateError } = await supabase
     .from('discord_oauth_states')
-    .select('state_hash, return_to, expires_at, used_at')
+    .select('state_hash, return_to, app_base_url, expires_at, used_at')
     .eq('state_hash', stateHash)
     .maybeSingle()
   if (stateError) throw stateError
@@ -264,9 +395,17 @@ async function callback(req: Request, url: URL): Promise<Response> {
   if (consumeError) throw consumeError
   if (!consumed?.length) return authErrorRedirect(req, 'invalid_state')
 
+  // The site origin captured at /start is authoritative so the token exchange
+  // redirect_uri and the final redirect match the authorize request exactly —
+  // including localhost during local development.
+  const base = (typeof stateRow.app_base_url === 'string' && stateRow.app_base_url)
+    ? stateRow.app_base_url.replace(/\/+$/, '')
+    : siteBaseUrl(req)
+  const callbackUrl = callbackUriFor(base)
+
   let exchanged: { me: any; token: any }
   try {
-    exchanged = await exchangeDiscordCode(req, code)
+    exchanged = await exchangeDiscordCode(code, callbackUrl)
   } catch (error) {
     console.error('Discord OAuth exchange failed', error)
     return authErrorRedirect(req, 'token_exchange')
@@ -290,7 +429,7 @@ async function callback(req: Request, url: URL): Promise<Response> {
       safeReturnTo(stateRow.return_to),
       token,
     )
-    return redirect(`${appBaseUrl(req)}/auth/discord?code=${encodeURIComponent(sessionCode)}`)
+    return redirect(`${base}/auth/discord?code=${encodeURIComponent(sessionCode)}`)
   } catch (error) {
     console.error('Discord applicant profile/session failed', error)
     return authErrorRedirect(req, 'profile_failed')

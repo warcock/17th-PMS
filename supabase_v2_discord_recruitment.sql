@@ -37,6 +37,11 @@ create index if not exists applicant_profiles_discord_idx on public.applicant_pr
 create index if not exists applicant_profiles_user_idx on public.applicant_profiles(supabase_user_id);
 create index if not exists applicant_profiles_personnel_idx on public.applicant_profiles(personnel_id);
 
+-- canonical server invite shown to applicants
+update public.applicant_profiles
+set invite_url = 'https://discord.gg/UCYNfZkaSg'
+where invite_url is distinct from 'https://discord.gg/UCYNfZkaSg';
+
 alter table public.applicant_profiles enable row level security;
 
 drop policy if exists "applicants read own profile" on public.applicant_profiles;
@@ -57,11 +62,15 @@ create policy "staff read applicant profiles" on public.applicant_profiles
 create table if not exists public.discord_oauth_states (
   state_hash text primary key,
   return_to text not null default '/recruitment',
+  app_base_url text,
   created_ip text not null default '',
   expires_at timestamptz not null,
   used_at timestamptz,
   created_at timestamptz not null default now()
 );
+alter table public.discord_oauth_states
+  add column if not exists app_base_url text;
+
 create index if not exists discord_oauth_states_expiry_idx on public.discord_oauth_states(expires_at);
 
 create table if not exists public.discord_session_codes (
@@ -520,6 +529,10 @@ begin
         'status', a.status,
         'status_label', public.applicant_public_status(a.id, a.status),
         'applicant_message', nullif(a.applicant_message, ''),
+        'age', a.age,
+        'region', a.region,
+        'timezone', a.timezone,
+        'responses', a.responses,
         'decided_at', a.decided_at,
         'interview_scheduled_at', (
           select max(i.scheduled_at) from public.application_interviews i
@@ -588,7 +601,10 @@ begin
   where (a.discord_id = v_profile.discord_user_id or a.applicant_profile_id = v_profile.id)
     and a.status not in ('denied', 'withdrawn', 'blacklisted');
 
-  if v_open > 0 then
+  if v_profile.personnel_id is not null then
+    v_can_apply := false;
+    v_reason := 'personnel';
+  elsif v_open > 0 then
     v_can_apply := false;
     v_reason := 'open_application';
   else
@@ -700,6 +716,9 @@ begin
   end if;
   if v_profile.membership_status <> 'member' or v_profile.membership_verified_at is null then
     return jsonb_build_object('ok', false, 'error', 'Discord server membership must be verified before applying.');
+  end if;
+  if v_profile.personnel_id is not null then
+    return jsonb_build_object('ok', false, 'error', 'SASP personnel cannot submit recruitment applications.');
   end if;
 
   if p_age is null or p_age < 18 or p_age > 120 then
@@ -817,3 +836,14 @@ alter table public.applicant_discord_tokens enable row level security;
 drop function if exists public.public_submit_application(
   text, text, text, int, text, text, jsonb
 );
+
+-- ─── Discord ↔ personnel SSO link ────────────────────────────────────────────
+-- personnel_private.discord_user_id stores the immutable Discord ID so a
+-- verified Discord sign-in can resolve the personnel record. discord_username
+-- remains as a fallback match for records that have not been backfilled yet.
+
+alter table public.personnel_private
+  add column if not exists discord_user_id text;
+
+create index if not exists personnel_private_discord_user_idx
+  on public.personnel_private(discord_user_id);

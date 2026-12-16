@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { discordAuthFunctionUrl } from '../lib/discord'
-import { Landmark, AlertCircle, Loader2 } from 'lucide-react'
+import { Landmark, AlertCircle } from 'lucide-react'
+import { Spinner } from '../components/ui/spinner'
 
 /**
  * Public OAuth redirect target registered with Discord
@@ -42,7 +43,7 @@ export default function DiscordOAuthForward() {
           </>
         ) : (
           <>
-            <Loader2 size={22} className="mx-auto mb-4 animate-spin text-accent" />
+            <Spinner className="mx-auto mb-4 h-[22px] w-[22px] text-accent" />
             <div className="text-[15px] font-semibold">Continuing Discord sign-in…</div>
           </>
         )}

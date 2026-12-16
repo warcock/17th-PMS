@@ -41,10 +41,10 @@ import DiscordOAuthForward from './pages/DiscordOAuthForward'
 import { ShieldAlert } from 'lucide-react'
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const { user, loading, isDevelopment } = useAuth()
+  const { user, userProfile, profileLoaded, loading, isDevelopment } = useAuth()
   const { loading: dbLoading } = useDatabase()
 
-  if (loading || dbLoading) {
+  if (loading || dbLoading || (!isDevelopment && !!user && !profileLoaded)) {
     return (
       <div className="min-h-screen bg-paper flex">
         {/* sidebar skeleton */}
@@ -88,6 +88,9 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   }
 
   if (!user && !isDevelopment) return <Navigate to="/login" />
+  // Discord-authenticated applicants get a session but no staff profile —
+  // keep them out of the personnel dashboard entirely.
+  if (!isDevelopment && user && !userProfile) return <Navigate to="/recruitment" replace />
   return <>{children}</>
 }
 

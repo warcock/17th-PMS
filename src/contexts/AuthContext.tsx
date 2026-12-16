@@ -5,6 +5,8 @@ import { UserRole } from '../types'
 interface AuthContextType {
   user: any
   userProfile: any
+  /** True once the user_profiles lookup for the current session has settled. */
+  profileLoaded: boolean
   /** Personnel record id linked to this account (schema v2). */
   personnelId: string | null
   role: UserRole
@@ -20,6 +22,7 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined)
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<any>(null)
   const [userProfile, setUserProfile] = useState<any>(null)
+  const [profileLoaded, setProfileLoaded] = useState(isDevelopmentMode)
   const [personnelId, setPersonnelId] = useState<string | null>(null)
   const [role, setRole] = useState<UserRole>('viewer')
   const [loading, setLoading] = useState(true)
@@ -40,6 +43,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(session?.user ?? null)
       if (session?.user) {
         fetchUserProfile(session.user.id)
+      } else {
+        setProfileLoaded(true)
       }
       setLoading(false)
     })
@@ -56,6 +61,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } else if (event === 'SIGNED_OUT') {
         setUser(null)
         setUserProfile(null)
+        setProfileLoaded(true)
         setPersonnelId(null)
         setRole('viewer')
       }
@@ -66,20 +72,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [])
 
   const fetchUserProfile = async (userId: string) => {
-    const { data } = await supabase
-      .from('user_profiles')
-      .select('*')
-      .eq('user_id', userId)
-      .single()
+    setProfileLoaded(false)
+    try {
+      const { data } = await supabase
+        .from('user_profiles')
+        .select('*')
+        .eq('user_id', userId)
+        .single()
 
-    if (data) {
-      setUserProfile(data)
-      setPersonnelId(data.personnel_id || null)
-      setRole(data.role as UserRole)
-    } else {
-      setUserProfile(null)
-      setPersonnelId(null)
-      setRole('viewer')
+      if (data) {
+        setUserProfile(data)
+        setPersonnelId(data.personnel_id || null)
+        setRole(data.role as UserRole)
+      } else {
+        setUserProfile(null)
+        setPersonnelId(null)
+        setRole('viewer')
+      }
+    } finally {
+      setProfileLoaded(true)
     }
   }
 
@@ -124,6 +135,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       value={{
         user,
         userProfile,
+        profileLoaded,
         personnelId,
         role,
         loading,

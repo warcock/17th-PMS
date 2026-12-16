@@ -330,6 +330,10 @@ export interface ApplicantDashboardApplication {
   status: ApplicationStatus
   status_label: ApplicantPublicStatus
   applicant_message: string | null
+  age: number | null
+  region: string | null
+  timezone: string | null
+  responses: Record<string, string> | null
   decided_at: string | null
   interview_scheduled_at: string | null
   interview_completed_at: string | null
@@ -371,7 +375,7 @@ export interface ApplicantDashboardProfile {
 
 export interface ApplicantEligibility {
   can_apply: boolean
-  reason: 'open_application' | 'restricted' | ''
+  reason: 'open_application' | 'restricted' | 'personnel' | ''
   eligible_on: string | null
   permanent: boolean
   days_remaining: number

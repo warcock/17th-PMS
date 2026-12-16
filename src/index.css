@@ -66,7 +66,23 @@
 
   html {
     scroll-behavior: smooth;
+    /* keep anchored sections clear of the fixed 64px landing header */
+    scroll-padding-top: 4.5rem;
   }
+
+  /* staff-chip morph · landing header chip → dashboard shell expands from it */
+  ::view-transition-group(staff-chip) {
+    animation-duration: 550ms;
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  ::view-transition-old(staff-chip) {
+    animation: vt-chip-out 0.2s ease-in both;
+  }
+  ::view-transition-new(staff-chip) {
+    animation: vt-chip-in 0.45s ease 0.1s both;
+  }
+  @keyframes vt-chip-out { to { opacity: 0; } }
+  @keyframes vt-chip-in { from { opacity: 0; } }
 
   body {
     @apply m-0 bg-paper text-ink font-sans antialiased;

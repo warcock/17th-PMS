@@ -128,7 +128,12 @@ _excluded_warned = set()
 # People to never import (removed from the unit sheets but still listed).
 EXCLUDE_NAMES = {
     "alangarner", "conormitchell", "braydenking", "savtaylor", "cuevon",
+    "jeffwatkins",  # duplicate of Jeff Watkinss (106) — MCD/IA listed as 205
 }
+
+# Personnel ids that were imported by earlier runs but are no longer produced
+# (excluded/renamed). Added to the reset script so stale rows get purged.
+EXTRA_RESET_PIDS = ["off-205"]
 
 def add_person(rec):
     key = norm_name(rec["name"])
@@ -385,6 +390,13 @@ for name in list(subdivisions):
     if name not in membered:
         subdivisions.pop(name)
 
+# People with neither a join date nor a last-promotion date are not active
+# personnel — drop them entirely (checked after all merges so a date filled
+# in by a unit sheet still counts).
+for key in [k for k, p in people.items() if not p.get("joinDate") and not p.get("promoDate")]:
+    warnings.append(f"Dropped (no join/promo date): {people[key]['name']}")
+    people.pop(key)
+
 # ─── 4. Credentials & roles ──────────────────────────────────────────────────
 
 def account_role(p):
@@ -576,6 +588,11 @@ with open(sql_path, "w", encoding="utf-8") as f:
     f.write("\n".join(lines))
 
 # ─── reset script: wipe imported roster + no-callsign stubs, then re-run import ───
+# Single self-contained DO block — no helper table (the SQL editor does not
+# preserve temp tables between statements, and a permanent helper table can be
+# left behind or missing if a previous run failed partway). Module tables are
+# touched via to_regclass-guarded dynamic SQL so missing v2 tables can't abort
+# the whole reset.
 R = []
 R.append("-- supabase_reset_roster.sql")
 R.append("-- Removes every personnel record created by supabase_roster_import.sql,")
@@ -583,38 +600,44 @@ R.append("-- any personnel record with no callsign, their auth accounts, and")
 R.append("-- imported vacant slots. Re-run supabase_roster_import.sql afterwards")
 R.append("-- to rebuild the roster fresh from the CSVs. Manually created records")
 R.append("-- (non off-/cad- import ids) are NOT touched.")
-R.append("begin;")
+R.append("-- Self-contained: one DO block, no helper tables, safe to paste whole.")
 R.append("")
-R.append("-- id list of everything the importer created (regular table: the SQL")
-R.append("-- editor does not preserve temp tables between statements)")
-R.append("drop table if exists public._reset_pids;")
-R.append("create table public._reset_pids (id text primary key);")
-for pid in ALL_PIDS:
-    R.append(f"insert into _reset_pids values ({sql_str(pid)});")
+pid_list = ALL_PIDS + [p for p in EXTRA_RESET_PIDS if p not in ALL_PIDS]
+arr = ",\n    ".join(sql_str(pid) for pid in pid_list)
+R.append("do $$")
+R.append("declare")
+R.append("  pids text[] := array[")
+R.append(f"    {arr}")
+R.append("  ];")
+R.append("begin")
+R.append("  -- also catch roster personnel with no callsign (stub records)")
+R.append("  pids := pids || coalesce((")
+R.append("    select array_agg(id) from public.personnel")
+R.append("    where callsign = '' and kind = 'officer'), '{}'::text[]);")
 R.append("")
-R.append("-- also catch any roster personnel with no callsign (stub records)")
-R.append("insert into _reset_pids")
-R.append("select id from public.personnel where callsign = '' and kind = 'officer'")
-R.append("on conflict do nothing;")
+R.append("  -- null out non-cascading references first")
+R.append("  update public.personnel set supervisor_id = null")
+R.append("  where supervisor_id = any(pids);")
 R.append("")
-R.append("-- null out non-cascading references first")
-R.append("update public.personnel set supervisor_id = null")
-R.append("where supervisor_id in (select id from _reset_pids);")
-R.append("update public.training_records set instructor_id = null")
-R.append("where instructor_id in (select id from _reset_pids);")
-R.append("update public.cadet_records set fto_id = null")
-R.append("where fto_id in (select id from _reset_pids);")
-R.append("delete from public.disciplinary_records")
-R.append("where personnel_id in (select id from _reset_pids);")
-R.append("delete from public.personnel_action_requests")
-R.append("where subject_id in (select id from _reset_pids);")
+R.append("  if to_regclass('public.training_records') is not null then")
+R.append("    execute 'update public.training_records set instructor_id = null where instructor_id = any($1)' using pids;")
+R.append("  end if;")
+R.append("  if to_regclass('public.cadet_records') is not null then")
+R.append("    execute 'update public.cadet_records set fto_id = null where fto_id = any($1)' using pids;")
+R.append("  end if;")
+R.append("  if to_regclass('public.disciplinary_records') is not null then")
+R.append("    execute 'delete from public.disciplinary_records where personnel_id = any($1)' using pids;")
+R.append("  end if;")
+R.append("  if to_regclass('public.personnel_action_requests') is not null then")
+R.append("    execute 'delete from public.personnel_action_requests where subject_id = any($1)' using pids;")
+R.append("  end if;")
 R.append("")
-R.append("-- personnel delete cascades: private fields, memberships, career events,")
-R.append("-- cadet records, documents, training, PAR-linked module rows, FTO,")
-R.append("-- trainee queue, separation events, certifications, performance,")
-R.append("-- LOA history, HR notes, access grants")
-R.append("delete from public.personnel")
-R.append("where id in (select id from _reset_pids);")
+R.append("  -- personnel delete cascades: private fields, memberships, career events,")
+R.append("  -- cadet records, documents, training, PAR-linked module rows, FTO,")
+R.append("  -- trainee queue, separation events, certifications, performance,")
+R.append("  -- LOA history, HR notes, access grants")
+R.append("  delete from public.personnel where id = any(pids);")
+R.append("end $$;")
 R.append("")
 R.append("-- vacant slots created by the importer")
 R.append("delete from public.vacant_positions")
@@ -622,9 +645,6 @@ R.append("where id like 'vac-officer-%' or id like 'vac-cadet-%';")
 R.append("")
 R.append("-- auth accounts + profiles for @sasp17th.com roster logins")
 R.append("delete from auth.users where email like '%@sasp17th.com';")
-R.append("")
-R.append("drop table public._reset_pids;")
-R.append("commit;")
 R.append("")
 R.append("-- Next step: re-run supabase_roster_import.sql to rebuild from the CSVs.")
 

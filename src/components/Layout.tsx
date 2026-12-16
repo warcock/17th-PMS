@@ -147,7 +147,7 @@ export default function Layout() {
     .split(' ').map((n: string) => n[0]).slice(0, 2).join('').toUpperCase()
 
   return (
-    <div className="flex min-h-screen bg-paper text-ink">
+    <div className="flex min-h-screen bg-paper text-ink" style={{ viewTransitionName: 'staff-chip' } as React.CSSProperties}>
       {/* ── Sidebar · drawer below md, sticky rail above ──────────── */}
       {navOpen && (
         <div className="fixed inset-0 z-40 bg-navyDeep/50 md:hidden" onClick={() => setNavOpen(false)} />

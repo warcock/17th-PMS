@@ -1,7 +1,7 @@
 # Roster import report
 
-People imported: 30 (5 cadets, 25 officers)
-Subdivision-only records (file, no login): 3
+People imported: 29 (5 cadets, 24 officers)
+Subdivision-only records (file, no login): 2
 Vacant slots: 68
 Login accounts: 27
 
@@ -47,6 +47,7 @@ Yvonne Charlotte  ->  yvonnecharlotte@sasp17th.com : 111720261242026   (role: su
 - Excluded by rule: Brayden King
 - Skipped (no callsign): Anthony Mendez [Fish and Game]
 - Skipped (no callsign): Albo Vega [Fish and Game]
+- Excluded by rule: Jeff Watkins
 - Skipped (no callsign): Bruno Krueger [HSIU]
 - Skipped (no callsign): Max Lengle [HSIU]
 - Skipped (no callsign): Garry McCoxmen [HSIU]

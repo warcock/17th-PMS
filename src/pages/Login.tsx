@@ -2,20 +2,20 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 import { isDevelopmentMode } from '../lib/supabase'
+import DiscordAuthButton from '../components/DiscordAuthButton'
 import {
   Landmark, Eye, EyeOff, ArrowLeft,
 } from 'lucide-react'
 
 export default function Login() {
-  const { signIn, resetPassword, isDevelopment } = useAuth()
+  const { signIn, isDevelopment } = useAuth()
   const navigate = useNavigate()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPw, setShowPw] = useState(false)
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
+  const [showResetInfo, setShowResetInfo] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [resetBusy, setResetBusy] = useState(false)
 
   const dev = isDevelopmentMode || isDevelopment
 
@@ -33,19 +33,9 @@ export default function Login() {
     }
   }
 
-  const forgot = async () => {
-    if (!email.trim()) { setError('Enter your account email first, then request a reset.'); return }
-    setResetBusy(true)
+  const forgot = () => {
     setError('')
-    setNotice('')
-    try {
-      await resetPassword(email.trim())
-      setNotice('If an account exists for that email, a password reset link has been sent.')
-    } catch (err: any) {
-      setError(err?.message || 'Could not send reset email')
-    } finally {
-      setResetBusy(false)
-    }
+    setShowResetInfo(true)
   }
 
   return (
@@ -100,8 +90,8 @@ export default function Login() {
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <label className="label !mb-0">Password</label>
-                <button type="button" onClick={forgot} disabled={resetBusy} className="text-[11px] font-medium text-cream/60 hover:text-cream transition-colors disabled:opacity-50">
-                  {resetBusy ? 'Sending…' : 'Forgot password?'}
+                <button type="button" onClick={forgot} className="text-[11px] font-medium text-cream/60 hover:text-cream transition-colors">
+                  Forgot password?
                 </button>
               </div>
               <div className="relative">
@@ -123,12 +113,34 @@ export default function Login() {
                 </button>
               </div>
             </div>
-            {notice && <div className="text-[12.5px] text-sage bg-sageSoft/60 border border-sage/25 rounded-lg px-3.5 py-2.5">{notice}</div>}
+            {showResetInfo && (
+              <div className="text-[12.5px] text-inkSoft bg-accentSoft/60 border border-accent/25 rounded-lg px-3.5 py-2.5">
+                Forgot your password? Please contact <span className="font-semibold text-ink">.warcock</span> on Discord or the site administrator for a password reset.
+              </div>
+            )}
             {error && <div className="text-[12.5px] text-brick bg-brickSoft/60 border border-brick/20 rounded-lg px-3.5 py-2.5">{error}</div>}
             <button type="submit" className="btn-primary w-full justify-center py-2.5" disabled={busy}>
               {busy ? 'Signing in…' : 'Sign in'}
             </button>
           </form>
+
+          {!dev && (
+            <div className="mt-6">
+              <div className="flex items-center gap-3 mb-4">
+                <div className="h-px flex-1 bg-line" />
+                <span className="text-[10.5px] uppercase tracking-micro text-muted">or</span>
+                <div className="h-px flex-1 bg-line" />
+              </div>
+              <DiscordAuthButton
+                returnTo="/app"
+                label="Continue with Discord"
+                className="flex justify-center"
+              />
+              <p className="mt-3 text-center text-[11px] text-muted leading-relaxed">
+                Discord sign-in requires a linked personnel account.
+              </p>
+            </div>
+          )}
 
           {dev && (
             <div className="mt-6 rounded-xl border border-amber/25 bg-amberSoft/50 px-4 py-3.5">

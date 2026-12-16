@@ -8,10 +8,11 @@ import {
   submitApplicantApplication,
 } from '../lib/discord'
 import DiscordAuthButton from '../components/DiscordAuthButton'
+import { Spinner } from '../components/ui/spinner'
 import FoldSend from '../components/FoldSend'
 import { ApplicantDashboard } from '../types/recruitment'
 import {
-  Landmark, ArrowLeft, CheckCircle2, AlertCircle, Loader2, RefreshCw, ExternalLink, FileText,
+  Landmark, ArrowLeft, CheckCircle2, AlertCircle, RefreshCw, ExternalLink, FileText,
 } from 'lucide-react'
 
 // ─── Official SASP interview application · question order matches the
@@ -75,7 +76,8 @@ function wordCount(s: string) {
 }
 
 export default function Apply() {
-  const { user, loading: authLoading } = useAuth()
+  const { user, userProfile, personnelId, loading: authLoading } = useAuth()
+  const isPersonnel = !!personnelId || !!userProfile?.personnel_id
   const [dashboard, setDashboard] = useState<ApplicantDashboard | null>(null)
   const [dashboardLoading, setDashboardLoading] = useState(true)
   const [dashboardError, setDashboardError] = useState('')
@@ -164,7 +166,9 @@ export default function Apply() {
       throw new Error('not verified')
     }
     if (!eligibility?.can_apply) {
-      setServerError('You are not currently eligible to submit a new application.')
+      setServerError(eligibility?.reason === 'personnel'
+        ? 'SASP personnel cannot submit recruitment applications.'
+        : 'You are not currently eligible to submit a new application.')
       throw new Error('not eligible')
     }
     try {
@@ -242,7 +246,7 @@ export default function Apply() {
     if (authLoading || dashboardLoading) {
       return (
         <div className="card !rounded-md p-10 text-center">
-          <Loader2 size={22} className="mx-auto mb-3 animate-spin text-accent" />
+          <Spinner className="mx-auto mb-3 h-[22px] w-[22px] text-accent" />
           <div className="text-[13.5px] text-muted">Verifying your Discord applicant profile…</div>
         </div>
       )
@@ -263,8 +267,26 @@ export default function Apply() {
       )
     }
 
+    if (isPersonnel) {
+      return (
+        <div className="card !rounded-md p-8 sm:p-10 text-center">
+          <div className="w-12 h-12 rounded-full bg-accentSoft text-accent flex items-center justify-center mx-auto mb-4"><Landmark size={22} /></div>
+          <div className="eyebrow mb-2">Personnel account</div>
+          <h2 className="font-serif text-[26px] font-semibold tracking-tight mb-3">You're already SASP personnel</h2>
+          <p className="text-[14px] text-inkSoft leading-relaxed max-w-md mx-auto mb-6">
+            Interview applications are for recruitment candidates only. Your personnel account
+            already has access to the staff dashboard.
+          </p>
+          <div className="flex flex-wrap justify-center gap-2">
+            <Link to="/app" className="btn-primary"><ExternalLink size={14} /> Staff dashboard</Link>
+            <Link to="/" className="btn-ghost">Back to home</Link>
+          </div>
+        </div>
+      )
+    }
+
     if (!isMember) {
-      const invite = profile?.invite_url || `https://discord.com/channels/${profile?.guild_id || '1423708431881211916'}`
+      const invite = profile?.invite_url || 'https://discord.gg/UCYNfZkaSg'
       return (
         <div className="card !rounded-md p-8 sm:p-10">
           <div className="flex flex-col sm:flex-row gap-5">
@@ -280,7 +302,7 @@ export default function Apply() {
               <div className="mt-6 flex flex-wrap gap-2">
                 <a href={invite} target="_blank" rel="noreferrer" className="btn-primary"><ExternalLink size={14} /> Join Discord Server</a>
                 <button className="btn-ghost" onClick={() => void recheck()} disabled={rechecking}>
-                  {rechecking ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />} I joined · recheck
+                  {rechecking ? <Spinner className="h-[13px] w-[13px]" /> : <RefreshCw size={13} />} I joined · recheck
                 </button>
                 <Link to="/recruitment" className="btn-ghost">View dashboard</Link>
               </div>
@@ -297,7 +319,9 @@ export default function Apply() {
           <div className="eyebrow mb-2">Application status</div>
           <h2 className="font-serif text-[26px] font-semibold tracking-tight mb-3">You cannot submit right now</h2>
           <p className="text-[14px] text-inkSoft leading-relaxed max-w-md mx-auto mb-6">
-            {eligibility?.reason === 'open_application'
+            {eligibility?.reason === 'personnel'
+              ? 'SASP personnel cannot submit recruitment applications — use your staff dashboard instead.'
+              : eligibility?.reason === 'open_application'
               ? 'You already have an open application. You can review its status and history from your recruitment dashboard.'
               : eligibility?.permanent
                 ? 'A permanent recruitment restriction is on file for this Discord account.'
@@ -314,7 +338,7 @@ export default function Apply() {
     return null
   }
 
-  const canRenderForm = !authLoading && !dashboardLoading && !!user && !isDevelopmentMode && !!dashboard && isMember && !!eligibility?.can_apply
+  const canRenderForm = !authLoading && !dashboardLoading && !!user && !isDevelopmentMode && !isPersonnel && !!dashboard && isMember && !!eligibility?.can_apply
 
   return (
     <div className="min-h-screen text-ink grain">
@@ -337,7 +361,9 @@ export default function Apply() {
             </div>
           </Link>
           <div className="flex items-center gap-2">
-            <Link to="/recruitment" className="btn-ghost btn-sm !border-cream/20 !bg-cream/5 !text-cream/80 hover:!text-cream">Dashboard</Link>
+            {user && !isDevelopmentMode && (
+              <Link to="/recruitment" className="btn-ghost btn-sm !border-cream/20 !bg-cream/5 !text-cream/80 hover:!text-cream">Dashboard</Link>
+            )}
             <Link to="/" className="btn-ghost btn-sm !border-cream/20 !bg-cream/5 !text-cream/80 hover:!text-cream"><ArrowLeft size={13} /> Back</Link>
           </div>
         </div>

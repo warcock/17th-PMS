@@ -213,6 +213,46 @@ async function submit(req: Request, supabase: SupabaseClient, user: any, body: a
   return jsonResponse(data)
 }
 
+// Staff-only action · DMs the applicant's Discord when their application or
+// interview status changes. Callers must hold a user_profiles row (applicants
+// never do), and the target Discord ID always comes from the applications row.
+async function notify(req: Request, supabase: SupabaseClient, user: any, body: any) {
+  const ip = clientIp(req)
+  if (!(await consumeRateLimit(supabase, `discord-recruitment:notify:${user.id}:${ip}`, 20, 600))) {
+    return jsonResponse({ ok: false, error: 'Too many notifications. Please try again later.' }, 429)
+  }
+
+  const { data: staffProfile } = await supabase
+    .from('user_profiles')
+    .select('user_id')
+    .eq('user_id', user.id)
+    .maybeSingle()
+  if (!staffProfile) return jsonResponse({ ok: false, error: 'Staff access required.' }, 403)
+
+  const applicationId = typeof body?.application_id === 'string' ? body.application_id : ''
+  const message = typeof body?.message === 'string' ? body.message.trim() : ''
+  if (!applicationId) return jsonResponse({ ok: false, error: 'application_id is required.' }, 400)
+  if (!message) return jsonResponse({ ok: false, error: 'message is required.' }, 400)
+  if (message.length > 1900) return jsonResponse({ ok: false, error: 'Message is too long (max 1900 characters).' }, 400)
+
+  const { data: app, error } = await supabase
+    .from('applications')
+    .select('id, discord_id, discord_username, applicant_name')
+    .eq('id', applicationId)
+    .maybeSingle()
+  if (error) throw error
+  if (!app) return jsonResponse({ ok: false, error: 'Application not found.' }, 404)
+  if (!app.discord_id) {
+    return jsonResponse({ ok: false, error: 'This application has no Discord identity to message.' }, 400)
+  }
+
+  const sent = await sendDiscordDM(app.discord_id, message)
+  if (!sent) {
+    return jsonResponse({ ok: false, error: 'Discord DM could not be delivered — the applicant may have DMs disabled.' }, 502)
+  }
+  return jsonResponse({ ok: true, sent: true })
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, {
@@ -235,6 +275,7 @@ Deno.serve(async (req: Request) => {
     const action = body?.action || new URL(req.url).searchParams.get('action')
     if (action === 'recheck') return await recheck(req, supabase, user)
     if (action === 'submit') return await submit(req, supabase, user, body)
+    if (action === 'notify') return await notify(req, supabase, user, body)
     return jsonResponse({ ok: false, error: 'Unknown action' }, 404)
   } catch (error) {
     console.error('discord-recruitment failure', error)

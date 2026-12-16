@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { flushSync } from 'react-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { supabase, isDevelopmentMode } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
-import { fetchApplicantDashboard } from '../lib/discord'
+import { fetchApplicantDashboard, applicantUpdateNotice } from '../lib/discord'
+import type { ApplicantDashboardProfile } from '../types/recruitment'
 import {
   Landmark, Menu, X, ArrowRight, ShieldCheck, Users, Network, Star,
-  ClipboardList, MessageSquare, UserCheck, FileCheck, ChevronDown, Mail,
+  ClipboardList, MessageSquare, UserCheck, FileCheck, ChevronDown, Mail, UserRound,
 } from 'lucide-react'
 import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from '../components/ui/accordion'
+import { Modal } from '../components/ui'
 import DiscordAuthButton from '../components/DiscordAuthButton'
 
 // ─── Public recruitment copy · kept here so it can be edited without
@@ -38,6 +41,33 @@ const RECRUITMENT_INFO = {
 }
 
 interface DeptStats { troopers: number; cadets: number; subdivisions: number; leadership: number }
+interface RosterEntry { name: string; callsign: string; rank: string; kind: string; group?: string; status?: string }
+
+// badge order · 101 is the highest badge so lower numbers rank first ·
+// non-numeric callsigns sort last, name breaks ties
+function badgeOrder(a: RosterEntry, b: RosterEntry) {
+  const an = parseInt((a.callsign || '').replace(/\D/g, ''), 10)
+  const bn = parseInt((b.callsign || '').replace(/\D/g, ''), 10)
+  const av = isNaN(an) ? Number.MAX_SAFE_INTEGER : an
+  const bv = isNaN(bn) ? Number.MAX_SAFE_INTEGER : bn
+  return av - bv || a.name.localeCompare(b.name)
+}
+
+// Fallback grouping for rows returned before the RPC exposed `group` —
+// mirrors the command bands in PersonnelArchive.tsx.
+function rosterGroup(p: RosterEntry): string {
+  if (p.group) return p.group
+  if (p.kind === 'cadet') return 'cadets'
+  switch (p.rank) {
+    case 'Chief': case 'Deputy Chief': case 'Assistant Chief': case 'Commander': return 'lead'
+    case 'Captain': case 'Lieutenant': return 'high'
+    case 'Sergeant': case 'Corporal': case 'Detective': return 'supervisors'
+    case 'Senior Trooper': return 'senior'
+    case 'Trooper II': return 'trooper2'
+    case 'Trooper': case 'Officer': return 'troopers'
+    default: return 'other'
+  }
+}
 
 /** Scroll-reveal wrapper · fades/slides children in when they enter view. */
 function Reveal({ children, delay = 0, className = '', immediate = false }: {
@@ -65,18 +95,41 @@ function Reveal({ children, delay = 0, className = '', immediate = false }: {
 }
 
 export default function Landing() {
+  const navigate = useNavigate()
   const [menuOpen, setMenuOpen] = useState(false)
   const [scrolled, setScrolled] = useState(false)
   const [stats, setStats] = useState<DeptStats | null>(null)
   const [statsState, setStatsState] = useState<'loading' | 'ok' | 'error'>('loading')
-  const { user } = useAuth()
+  const [roster, setRoster] = useState<RosterEntry[] | null>(null)
+  const { user, userProfile } = useAuth()
   // Discord-authenticated applicant state · hides the OAuth button for signed-in
   // applicants and surfaces an open application instead of a second Apply CTA.
   const [applicant, setApplicant] = useState<{ open: boolean; label: string } | null>(null)
+  const [applicantProfile, setApplicantProfile] = useState<ApplicantDashboardProfile | null>(null)
+  const [personnelRank, setPersonnelRank] = useState('')
+  const [personnelName, setPersonnelName] = useState('')
+  const [personnelCallsign, setPersonnelCallsign] = useState('')
+  const [notice, setNotice] = useState<string | null>(null)
+  const [noticeDismissed, setNoticeDismissed] = useState(false)
+  const isPersonnel = !isDevelopmentMode && !!userProfile
+
+  // Personnel chip → staff dashboard · View Transitions API morphs the chip
+  // into the sidebar identity block in Layout (shared view-transition-name).
+  const goStaffDashboard = (e: React.MouseEvent) => {
+    e.preventDefault()
+    const doc = document as Document & { startViewTransition?: (cb: () => void) => unknown }
+    if (doc.startViewTransition) {
+      doc.startViewTransition(() => flushSync(() => navigate('/app')))
+    } else {
+      navigate('/app')
+    }
+  }
 
   useEffect(() => {
     if (isDevelopmentMode || !user) {
       setApplicant(null)
+      setApplicantProfile(null)
+      setNotice(null)
       return
     }
     let alive = true
@@ -86,8 +139,13 @@ export default function Landing() {
         if (d.ok && d.profile) {
           const open = (d.applications || []).find((a) => ['pending_review', 'interviewee'].includes(a.status))
           setApplicant(open ? { open: true, label: open.status_label } : { open: false, label: '' })
+          setApplicantProfile(d.profile ?? null)
+          setNotice(applicantUpdateNotice(d))
+          setNoticeDismissed(false)
         } else {
           setApplicant(null)
+          setApplicantProfile(null)
+          setNotice(null)
         }
       })
       .catch(() => {
@@ -95,6 +153,31 @@ export default function Landing() {
       })
     return () => { alive = false }
   }, [user])
+
+  // Personnel rank for the header chip · resolved from the linked personnel
+  // record (RLS may hide it for low-privilege accounts — chip just omits it).
+  useEffect(() => {
+    const pid = userProfile?.personnel_id
+    if (isDevelopmentMode || !pid) {
+      setPersonnelRank('')
+      setPersonnelName('')
+      setPersonnelCallsign('')
+      return
+    }
+    let alive = true
+    supabase
+      .from('personnel')
+      .select('full_name, callsign, rank, position')
+      .eq('id', pid)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!alive) return
+        setPersonnelName(data?.full_name || '')
+        setPersonnelCallsign(data?.callsign || '')
+        setPersonnelRank(data?.rank || data?.position || '')
+      })
+    return () => { alive = false }
+  }, [userProfile?.personnel_id])
 
 
   useEffect(() => {
@@ -124,10 +207,27 @@ export default function Landing() {
     return () => { alive = false; clearInterval(t); window.removeEventListener('focus', load) }
   }, [])
 
+  // public roster · security-definer RPC exposes name/callsign/rank/kind only
+  useEffect(() => {
+    if (isDevelopmentMode) { setRoster([]); return }
+    let alive = true
+    void (async () => {
+      try {
+        const { data, error } = await supabase.rpc('public_roster')
+        if (!alive) return
+        setRoster(!error && Array.isArray(data) ? (data as RosterEntry[]) : [])
+      } catch {
+        if (alive) setRoster([])
+      }
+    })()
+    return () => { alive = false }
+  }, [])
+
   const navLinks = [
     { label: 'About', href: '#about' },
-    { label: 'Recruitment', href: '#recruitment' },
     { label: 'Statistics', href: '#statistics' },
+    { label: 'Roster', href: '#roster' },
+    { label: 'Recruitment', href: '#recruitment' },
     { label: 'Contact', href: '#contact' },
   ]
 
@@ -153,8 +253,57 @@ export default function Landing() {
           </nav>
 
           <div className="hidden md:flex items-center gap-2.5">
-            <Link to="/apply" className="btn-primary btn-sm !px-4 !py-2">Apply for Interview</Link>
-            <Link to="/login" className="btn-ghost btn-sm !px-4 !py-2">Personnel Login</Link>
+            {!isPersonnel && (
+              <Link to="/apply" className="btn-primary btn-sm !px-4 !py-2">Apply for Interview</Link>
+            )}
+            {userProfile ? (
+              <Link to="/app" onClick={goStaffDashboard} className="btn-ghost btn-sm !px-4 !py-2">Staff dashboard</Link>
+            ) : (
+              <Link to="/login" className="btn-ghost btn-sm !px-4 !py-2">Personnel Login</Link>
+            )}
+            {applicantProfile && (
+              <Link
+                to={isPersonnel ? '/app' : '/recruitment'}
+                title={`Discord ID ${applicantProfile.discord_user_id}`}
+                onClick={isPersonnel ? goStaffDashboard : undefined}
+                style={isPersonnel ? ({ viewTransitionName: 'staff-chip' } as React.CSSProperties) : undefined}
+                className="flex items-center gap-2.5 rounded-md border border-lineSoft bg-surface px-1.5 py-1 hover:border-accent/40 transition-colors"
+              >
+                {applicantProfile.avatar_url ? (
+                  <img src={applicantProfile.avatar_url} alt="" className="w-8 h-8 rounded-[4px] object-cover" />
+                ) : (
+                  <div className="w-8 h-8 rounded-[4px] bg-navyDeep text-cream flex items-center justify-center text-[11px] font-semibold">
+                    {(applicantProfile.server_nickname || applicantProfile.discord_username || 'A').slice(0, 2).toUpperCase()}
+                  </div>
+                )}
+                <span className="leading-tight text-left">
+                  <span className="block text-[12.5px] font-semibold text-ink max-w-[140px] truncate">
+                    {applicantProfile.server_nickname || applicantProfile.discord_global_name || applicantProfile.discord_username}
+                  </span>
+                  <span className="block text-[10px] text-muted font-mono">
+                    {[personnelRank, `@${applicantProfile.discord_username}`].filter(Boolean).join(' · ')}
+                  </span>
+                </span>
+              </Link>
+            )}
+            {!applicantProfile && isPersonnel && personnelName && (
+              <Link
+                to="/app"
+                onClick={goStaffDashboard}
+                style={{ viewTransitionName: 'staff-chip' } as React.CSSProperties}
+                className="flex items-center gap-2.5 rounded-md border border-lineSoft bg-surface px-1.5 py-1 hover:border-accent/40 transition-colors"
+              >
+                <div className="w-8 h-8 rounded-[4px] bg-navyDeep text-cream flex items-center justify-center text-[11px] font-semibold">
+                  {personnelName.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase()}
+                </div>
+                <span className="leading-tight text-left">
+                  <span className="block text-[12.5px] font-semibold text-ink max-w-[140px] truncate">{personnelName}</span>
+                  <span className="block text-[10px] text-muted font-mono">
+                    {[personnelRank, personnelCallsign && `#${personnelCallsign}`].filter(Boolean).join(' · ') || 'Personnel'}
+                  </span>
+                </span>
+              </Link>
+            )}
           </div>
 
           <button className="md:hidden p-2 text-ink" onClick={() => setMenuOpen(!menuOpen)} aria-label="Menu">
@@ -168,12 +317,43 @@ export default function Landing() {
               <a key={l.href} href={l.href} onClick={() => setMenuOpen(false)} className="block py-2.5 text-[14px] font-medium text-inkSoft">{l.label}</a>
             ))}
             <div className="pt-3 flex flex-col gap-2">
-              <Link to="/apply" onClick={() => setMenuOpen(false)} className="btn-primary justify-center">Apply for Interview</Link>
-              <Link to="/login" onClick={() => setMenuOpen(false)} className="btn-ghost justify-center">Personnel Login</Link>
+              {!applicantProfile && isPersonnel && personnelName && (
+                <div className="px-1 pb-1 text-[12.5px] font-medium text-ink">
+                  {personnelName}
+                  <span className="text-muted font-normal">{[personnelRank, personnelCallsign && `#${personnelCallsign}`].filter(Boolean).length ? ` · ${[personnelRank, personnelCallsign && `#${personnelCallsign}`].filter(Boolean).join(' · ')}` : ''}</span>
+                </div>
+              )}
+              {!isPersonnel && (
+                <Link to="/apply" onClick={() => setMenuOpen(false)} className="btn-primary justify-center">Apply for Interview</Link>
+              )}
+              {applicantProfile && !isPersonnel && (
+                <Link to="/recruitment" onClick={() => setMenuOpen(false)} className="btn-ghost justify-center">
+                  Recruitment dashboard{applicantProfile.server_nickname ? ` · ${applicantProfile.server_nickname}` : ''}
+                </Link>
+              )}
+              {userProfile ? (
+                <Link to="/app" onClick={(e) => { setMenuOpen(false); goStaffDashboard(e) }} className="btn-ghost justify-center">Staff dashboard</Link>
+              ) : (
+                <Link to="/login" onClick={() => setMenuOpen(false)} className="btn-ghost justify-center">Personnel Login</Link>
+              )}
             </div>
           </div>
         )}
       </header>
+
+      <Modal
+        open={!!notice && !noticeDismissed}
+        onClose={() => setNoticeDismissed(true)}
+        title="Application update"
+      >
+        <div className="flex items-start gap-2.5 text-[13.5px] text-ink leading-relaxed">
+          <ShieldCheck size={16} className="text-accent mt-0.5 shrink-0" />
+          <span>{notice}</span>
+        </div>
+        <div className="mt-5 flex justify-end">
+          <Link to="/recruitment" onClick={() => setNoticeDismissed(true)} className="btn-primary btn-sm">View dashboard</Link>
+        </div>
+      </Modal>
 
       {/* ─── hero ─── */}
       <section className="relative min-h-[88vh] flex items-center overflow-hidden">
@@ -210,11 +390,20 @@ export default function Landing() {
                 {applicant?.open ? (
                   <>
                     <Link to="/recruitment" className="inline-flex items-center gap-2 bg-cream text-navyDeep font-semibold text-[13.5px] px-6 py-3 rounded-md hover:bg-white transition-colors">
-                      Track application · {applicant.label} <ArrowRight size={15} />
+                      Track application - {applicant.label} <ArrowRight size={15} />
                     </Link>
                     <Link to="/apply" className="inline-flex items-center gap-2 border border-cream/35 text-cream font-medium text-[13.5px] px-6 py-3 rounded-md hover:bg-cream/10 transition-colors">
                       Application details
                     </Link>
+                  </>
+                ) : isPersonnel ? (
+                  <>
+                    <Link to="/app" onClick={goStaffDashboard} className="inline-flex items-center gap-2 bg-cream text-navyDeep font-semibold text-[13.5px] px-6 py-3 rounded-md hover:bg-white transition-colors">
+                      Staff dashboard <ArrowRight size={15} />
+                    </Link>
+                    <a href="#about" className="inline-flex items-center gap-2 border border-cream/35 text-cream font-medium text-[13.5px] px-6 py-3 rounded-md hover:bg-cream/10 transition-colors">
+                      Learn About SASP
+                    </a>
                   </>
                 ) : user && !isDevelopmentMode ? (
                   <>
@@ -247,6 +436,45 @@ export default function Landing() {
         </div>
         <div className="absolute bottom-6 left-1/2 -translate-x-1/2 text-cream/50">
           <ChevronDown size={20} className="animate-bounce" />
+        </div>
+      </section>
+
+      {/* ─── about ─── */}
+      <section id="about" className="max-w-6xl mx-auto px-5 sm:px-8 py-20 sm:py-24">
+        <div className="grid grid-cols-1 lg:grid-cols-5 gap-10 lg:gap-16">
+          <Reveal className="lg:col-span-2">
+            <div className="eyebrow mb-3">About the department</div>
+            <h2 className="font-serif text-[30px] sm:text-[36px] font-semibold tracking-tight leading-tight">
+              A department built on accountability and service.
+            </h2>
+          </Reveal>
+          <Reveal delay={120} className="lg:col-span-3">
+          <div className="space-y-5 text-[14.5px] leading-relaxed text-inkSoft">
+            <p>
+              The San Andreas State Police is the primary statewide law enforcement agency of San Andreas.
+              SASP troopers serve communities across the state — responding to calls for service, enforcing
+              the law, and upholding the professional standards the public expects of a state police agency.
+            </p>
+            <p>
+              Our mission is simple: protect the people of San Andreas with integrity, hold ourselves to
+              the highest standards of conduct, and earn the trust of the communities we serve every day.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4">
+              {[
+                { t: 'Integrity', d: 'Every member is held to the same professional standard.' },
+                { t: 'Accountability', d: 'Actions are documented, reviewed, and subject to oversight.' },
+                { t: 'Service', d: 'Public safety is the measure of everything we do.' },
+              ].map((v, i) => (
+                <Reveal key={v.t} delay={i * 90}>
+                  <div className="border-l-2 border-accent pl-4 h-full">
+                    <div className="text-[13px] font-semibold text-ink">{v.t}</div>
+                    <div className="text-[12.5px] text-muted mt-1 leading-relaxed">{v.d}</div>
+                  </div>
+                </Reveal>
+              ))}
+            </div>
+          </div>
+          </Reveal>
         </div>
       </section>
 
@@ -300,44 +528,76 @@ export default function Landing() {
         </div>
       </section>
 
-      {/* ─── about ─── */}
-      <section id="about" className="max-w-6xl mx-auto px-5 sm:px-8 py-20 sm:py-24">
-        <div className="grid grid-cols-1 lg:grid-cols-5 gap-10 lg:gap-16">
-          <Reveal className="lg:col-span-2">
-            <div className="eyebrow mb-3">About the department</div>
-            <h2 className="font-serif text-[30px] sm:text-[36px] font-semibold tracking-tight leading-tight">
-              A department built on accountability and service.
-            </h2>
+      {/* ─── roster ─── */}
+      {roster === null ? (
+        <section id="roster" className="max-w-6xl mx-auto px-5 sm:px-8 py-16 sm:py-20">
+          <Reveal className="mb-8">
+            <div className="eyebrow mb-2">Department roster</div>
+            <h2 className="font-serif text-[26px] sm:text-[30px] font-semibold tracking-tight">Our personnel</h2>
           </Reveal>
-          <Reveal delay={120} className="lg:col-span-3">
-          <div className="space-y-5 text-[14.5px] leading-relaxed text-inkSoft">
-            <p>
-              The San Andreas State Police is the primary statewide law enforcement agency of San Andreas.
-              SASP troopers serve communities across the state — responding to calls for service, enforcing
-              the law, and upholding the professional standards the public expects of a state police agency.
-            </p>
-            <p>
-              Our mission is simple: protect the people of San Andreas with integrity, hold ourselves to
-              the highest standards of conduct, and earn the trust of the communities we serve every day.
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4">
-              {[
-                { t: 'Integrity', d: 'Every member is held to the same professional standard.' },
-                { t: 'Accountability', d: 'Actions are documented, reviewed, and subject to oversight.' },
-                { t: 'Service', d: 'Public safety is the measure of everything we do.' },
-              ].map((v, i) => (
-                <Reveal key={v.t} delay={i * 90}>
-                  <div className="border-l-2 border-accent pl-4 h-full">
-                    <div className="text-[13px] font-semibold text-ink">{v.t}</div>
-                    <div className="text-[12.5px] text-muted mt-1 leading-relaxed">{v.d}</div>
-                  </div>
-                </Reveal>
-              ))}
-            </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+            {Array.from({ length: 10 }).map((_, i) => (
+              <div key={i} className="border border-lineSoft rounded-md bg-surface overflow-hidden">
+                <div className="aspect-[4/5] bg-ivory animate-pulse" />
+                <div className="p-3.5 space-y-2">
+                  <div className="h-2 w-16 bg-ivory rounded animate-pulse" />
+                  <div className="h-4 w-24 bg-ivory rounded animate-pulse" />
+                  <div className="h-2.5 w-14 bg-ivory rounded animate-pulse" />
+                </div>
+              </div>
+            ))}
           </div>
+        </section>
+      ) : roster.length > 0 && (
+        <section id="roster" className="max-w-6xl mx-auto px-5 sm:px-8 py-16 sm:py-20">
+          <Reveal className="mb-8">
+            <div className="eyebrow mb-2">Department roster</div>
+            <h2 className="font-serif text-[26px] sm:text-[30px] font-semibold tracking-tight">Our personnel</h2>
+            <p className="text-[13px] text-muted mt-2">Active members of the San Andreas State Police.</p>
           </Reveal>
-        </div>
-      </section>
+          <div className="space-y-10">
+            {([
+              { key: 'lead', title: 'Lead Command' },
+              { key: 'high', title: 'High Command' },
+              { key: 'supervisors', title: 'Supervisors' },
+              { key: 'senior', title: 'Senior Troopers' },
+              { key: 'trooper2', title: 'Trooper II' },
+              { key: 'troopers', title: 'Troopers' },
+              { key: 'cadets', title: 'Cadet Corps' },
+              { key: 'other', title: 'Other personnel' },
+            ] as const).map((g) => {
+              const members = roster.filter((p) => rosterGroup(p) === g.key).sort(badgeOrder)
+              if (members.length === 0) return null
+              return (
+                <div key={g.key}>
+                  <div className="text-[11px] font-semibold uppercase tracking-micro text-muted mb-4">
+                    {g.title} · {members.length}
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                    {members.map((p, i) => (
+                      <Reveal key={`${g.key}-${p.name}-${i}`} delay={(i % 10) * 30} className="h-full">
+                        <div className="border border-lineSoft rounded-md bg-surface overflow-hidden h-full hover:border-accent/40 transition-colors">
+                          <div className="aspect-[4/5] bg-ivory border-b border-lineSoft flex items-center justify-center">
+                            <UserRound size={44} strokeWidth={1.25} className="text-muted/60" />
+                          </div>
+                          <div className="p-3.5">
+                            <div className="text-[10px] font-semibold uppercase tracking-micro text-accent truncate">{p.rank || 'Personnel'}</div>
+                            <div className="font-serif text-[15px] font-semibold tracking-tight mt-0.5 truncate">{p.name}</div>
+                            <div className="text-[12px] font-mono font-semibold text-inkSoft mt-1">#{p.callsign || '—'}</div>
+                            {p.status && p.status !== 'Active' && (
+                              <div className="text-[10px] font-medium uppercase tracking-micro text-muted mt-0.5">{p.status}</div>
+                            )}
+                          </div>
+                        </div>
+                      </Reveal>
+                    ))}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </section>
+      )}
 
       {/* ─── recruitment ─── */}
       <section id="recruitment" className="bg-navyDeep text-cream">
@@ -398,6 +658,17 @@ export default function Landing() {
                     <Link to="/apply" className="inline-flex items-center gap-2 border border-cream/35 text-cream font-medium text-[13.5px] px-6 py-3 rounded-md hover:bg-cream/10 transition-colors">
                       Application details
                     </Link>
+                  </>
+                ) : isPersonnel ? (
+                  <>
+                    <Link to="/app" onClick={goStaffDashboard} className="inline-flex items-center gap-2 bg-cream text-navyDeep font-semibold text-[13.5px] px-6 py-3 rounded-md hover:bg-white transition-colors">
+                      Staff dashboard <ArrowRight size={15} />
+                    </Link>
+                    {applicant && (
+                      <Link to="/recruitment" className="inline-flex items-center gap-2 border border-cream/35 text-cream font-medium text-[13.5px] px-6 py-3 rounded-md hover:bg-cream/10 transition-colors">
+                        Applicant dashboard
+                      </Link>
+                    )}
                   </>
                 ) : user && !isDevelopmentMode ? (
                   <>

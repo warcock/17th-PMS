@@ -8,8 +8,12 @@ function functionsBase(): string {
 }
 
 export function startDiscordOAuth(returnTo = '/recruitment'): void {
-  const url = `${functionsBase()}/discord-auth?action=start&return_to=${encodeURIComponent(returnTo)}`
-  window.location.href = url
+  const params = new URLSearchParams({
+    action: 'start',
+    return_to: returnTo,
+    site: window.location.origin,
+  })
+  window.location.href = `${functionsBase()}/discord-auth?${params.toString()}`
 }
 
 /** URL of the discord-auth Edge Function with query params (OAuth forwarding). */
@@ -50,7 +54,7 @@ async function accessToken(): Promise<string> {
   return token
 }
 
-async function recruitmentRequest(action: 'recheck' | 'submit', payload: Record<string, unknown> = {}): Promise<any> {
+async function recruitmentRequest(action: 'recheck' | 'submit' | 'notify', payload: Record<string, unknown> = {}): Promise<any> {
   const token = await accessToken()
   const res = await fetch(`${functionsBase()}/discord-recruitment`, {
     method: 'POST',
@@ -88,6 +92,11 @@ export async function submitApplicantApplication(payload: ApplicantApplicationPa
   return await recruitmentRequest('submit', payload as unknown as Record<string, unknown>)
 }
 
+/** Staff-only · DMs the applicant's Discord about an application status change. */
+export async function notifyApplicantDiscord(applicationId: string, message: string): Promise<void> {
+  await recruitmentRequest('notify', { application_id: applicationId, message })
+}
+
 export async function fetchApplicantDashboard(): Promise<ApplicantDashboard> {
   if (isDevelopmentMode) {
     return { ok: false, error: 'Applicant dashboard requires the live Supabase connection.' }
@@ -95,4 +104,34 @@ export async function fetchApplicantDashboard(): Promise<ApplicantDashboard> {
   const { data, error } = await supabase.rpc('applicant_dashboard')
   if (error) throw error
   return (data || { ok: false, error: 'No applicant dashboard returned.' }) as ApplicantDashboard
+}
+
+function lastSeenKey(discordUserId: string): string {
+  return `sasp.applicant.lastseen.${discordUserId}`
+}
+
+/**
+ * Compares the dashboard payload against the last-seen snapshot stored in
+ * localStorage. Returns a human-readable notice when the applicant's
+ * application status (or interview schedule) changed since their previous
+ * visit, otherwise null. Always records the new snapshot.
+ */
+export function applicantUpdateNotice(data: ApplicantDashboard): string | null {
+  if (!data.ok || !data.profile?.discord_user_id) return null
+  const uid = data.profile.discord_user_id
+  const apps = data.applications || []
+  const history = [...(data.history || [])].sort((a, b) => a.created_at.localeCompare(b.created_at))
+  const latest = history[history.length - 1] || null
+  const signature = JSON.stringify({
+    apps: apps.map((a) => [a.id, a.status, a.decided_at, a.interview_scheduled_at, a.interview_completed_at]),
+    latest: latest ? [latest.status, latest.created_at] : null,
+  })
+  try {
+    const prev = window.localStorage.getItem(lastSeenKey(uid))
+    window.localStorage.setItem(lastSeenKey(uid), signature)
+    if (prev && prev !== signature && latest) {
+      return `Your application status was updated — ${latest.label}.${latest.note ? ` ${latest.note}` : ''}`
+    }
+  } catch { /* storage unavailable */ }
+  return null
 }

@@ -2,16 +2,19 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 import { isDevelopmentMode } from '../lib/supabase'
-import { fetchApplicantDashboard, recheckDiscordMembership } from '../lib/discord'
+import { fetchApplicantDashboard, recheckDiscordMembership, applicantUpdateNotice } from '../lib/discord'
 import DiscordAuthButton from '../components/DiscordAuthButton'
 import {
   ApplicantDashboard,
   ApplicantDashboardApplication,
+  orderedApplicationResponses,
+  APPLICATION_QUESTION_NUMBERS,
 } from '../types/recruitment'
-import { StatusChip } from '../components/ui'
+import { StatusChip, Modal } from '../components/ui'
+import { Spinner } from '../components/ui/spinner'
 import {
   AlertCircle, ArrowLeft, CheckCircle2, Clock, ExternalLink, FileText,
-  Landmark, Loader2, LogOut, RefreshCw, UserCheck,
+  Landmark, LogOut, RefreshCw, UserCheck,
 } from 'lucide-react'
 
 function formatDateTime(iso: string | null | undefined): string {
@@ -38,6 +41,9 @@ export default function Recruitment() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [rechecking, setRechecking] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [noticeDismissed, setNoticeDismissed] = useState(false)
+  const [viewing, setViewing] = useState<ApplicantDashboardApplication | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -46,6 +52,8 @@ export default function Recruitment() {
       const dashboard = await fetchApplicantDashboard()
       if (!dashboard.ok) throw new Error(dashboard.error || 'Could not load your recruitment dashboard.')
       setData(dashboard)
+      setNotice(applicantUpdateNotice(dashboard))
+      setNoticeDismissed(false)
     } catch (e: any) {
       setError(e?.message || 'Could not load your recruitment dashboard.')
       setData(null)
@@ -81,7 +89,7 @@ export default function Recruitment() {
     return (
       <div className="min-h-screen bg-ivory text-ink grain flex items-center justify-center">
         <div className="text-center">
-          <Loader2 size={24} className="mx-auto mb-3 animate-spin text-accent" />
+          <Spinner className="mx-auto mb-3 h-6 w-6 text-accent" />
           <div className="text-[13.5px] text-muted">Loading your recruitment dashboard…</div>
         </div>
       </div>
@@ -153,6 +161,7 @@ export default function Recruitment() {
   const restrictions = data.restrictions || []
   const eligibility = data.eligibility
   const isMember = profile.membership_status === 'member'
+  const isLinkedPersonnel = !!profile.personnel_id || eligibility?.reason === 'personnel'
 
   return (
     <div className="min-h-screen text-ink grain">
@@ -171,6 +180,7 @@ export default function Recruitment() {
             </div>
           </Link>
           <div className="flex items-center gap-2">
+            <Link to="/" className="btn-ghost btn-sm"><ArrowLeft size={13} /> Back</Link>
             <Link to="/apply" className="btn-ghost btn-sm">Application</Link>
             <button className="btn-ghost btn-sm" onClick={() => void signOut()}><LogOut size={13} /> Sign out</button>
           </div>
@@ -184,6 +194,17 @@ export default function Recruitment() {
           </div>
         )}
 
+        <Modal
+          open={!!notice && !noticeDismissed}
+          onClose={() => setNoticeDismissed(true)}
+          title="Application update"
+        >
+          <div className="flex items-start gap-2.5 text-[13.5px] text-ink leading-relaxed">
+            <CheckCircle2 size={16} className="text-accent mt-0.5 shrink-0" />
+            <span>{notice}</span>
+          </div>
+        </Modal>
+
         <section className="card !rounded-md p-6 sm:p-8 mb-6">
           <div className="flex flex-col sm:flex-row sm:items-center gap-5">
             {profile.avatar_url ? (
@@ -194,7 +215,7 @@ export default function Recruitment() {
             <div className="min-w-0 flex-1">
               <div className="eyebrow mb-1">Discord identity</div>
               <h1 className="font-serif text-[28px] font-semibold tracking-tight truncate">{profile.server_nickname || profile.discord_global_name || profile.discord_username}</h1>
-              <div className="text-[13px] text-muted mt-1 flex flex-wrap gap-x-3 gap-y-1">
+              <div className="text-[13px] text-muted mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1">
                 {profile.discord_global_name && <span>Display name · {profile.discord_global_name}</span>}
                 <span className="font-mono">@{profile.discord_username || 'unknown'}</span>
                 <span className="font-mono text-[11px]">ID {profile.discord_user_id}</span>
@@ -207,7 +228,7 @@ export default function Recruitment() {
               </div>
             </div>
             <button className="btn-ghost btn-sm self-start sm:self-center" onClick={() => void recheck()} disabled={rechecking}>
-              {rechecking ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />} Recheck membership
+              {rechecking ? <Spinner className="h-[13px] w-[13px]" /> : <RefreshCw size={13} />} Recheck membership
             </button>
           </div>
         </section>
@@ -224,7 +245,7 @@ export default function Recruitment() {
                     : 'You authenticated with Discord, but you are not currently a member of the required SASP Discord server. Join the server, then recheck membership to continue your application.'}
                 </p>
                 <div className="mt-4 flex flex-wrap gap-2">
-                  <a href={profile.invite_url || `https://discord.com/channels/${profile.guild_id}`} target="_blank" rel="noreferrer" className="btn-primary">
+                  <a href={profile.invite_url || 'https://discord.gg/UCYNfZkaSg'} target="_blank" rel="noreferrer" className="btn-primary">
                     <ExternalLink size={14} /> Join Discord Server
                   </a>
                   <button className="btn-ghost" onClick={() => void recheck()} disabled={rechecking}>I joined · recheck</button>
@@ -239,21 +260,25 @@ export default function Recruitment() {
             <div className="flex flex-col sm:flex-row sm:items-center gap-4">
               <div className="flex-1">
                 <div className="eyebrow mb-1">Reapplication eligibility</div>
-                {eligibility.can_apply ? (
+                {isLinkedPersonnel ? (
+                  <div className="text-[14px] text-inkSoft flex items-center gap-2"><AlertCircle size={16} className="text-brick" /> Personnel accounts cannot submit recruitment applications — use the staff dashboard instead.</div>
+                ) : !isMember ? (
+                  <div className="text-[14px] text-inkSoft flex items-center gap-2"><AlertCircle size={16} className="text-brick" /> Join the SASP Discord server above to check your application eligibility.</div>
+                ) : eligibility.can_apply ? (
                   <div className="text-[14px] text-inkSoft flex items-center gap-2"><CheckCircle2 size={16} className="text-sage" /> You are eligible to submit a new application.</div>
                 ) : eligibility.reason === 'open_application' ? (
                   <div className="text-[14px] text-inkSoft flex items-center gap-2"><Clock size={16} className="text-amber" /> You already have an open application. You can view it below without submitting another.</div>
                 ) : eligibility.permanent ? (
                   <div className="text-[14px] text-inkSoft flex items-center gap-2"><AlertCircle size={16} className="text-brick" /> A permanent recruitment restriction is on file. Contact authorized staff if you believe this is incorrect.</div>
                 ) : (
-                  <div className="text-[14px] text-inkSoft flex items-center gap-2"><Clock size={16} className="text-amber" /> You can reapply on {formatDate(eligibility.eligible_on)} · {eligibility.days_remaining} day{eligibility.days_remaining === 1 ? '' : 's'} remaining.</div>
+                  <div className="text-[14px] text-inkSoft flex items-center gap-2"><Clock size={16} className="text-amber" /> You can reapply on {formatDate(eligibility.eligible_on)} {eligibility.days_remaining} day{eligibility.days_remaining === 1 ? '' : 's'} remaining.</div>
                 )}
               </div>
-              {isMember && eligibility.can_apply && (
+              {!isLinkedPersonnel && isMember && eligibility.can_apply && (
                 <Link to="/apply" className="btn-primary"><FileText size={14} /> Start application</Link>
               )}
               {isMember && eligibility.reason === 'open_application' && applications.length > 0 && (
-                <a href="#applications" className="btn-ghost"><UserCheck size={14} /> View applications</a>
+                <a href="#applications" className="btn-ghost lg:hidden"><UserCheck size={14} /> View applications</a>
               )}
             </div>
           </section>
@@ -276,7 +301,7 @@ export default function Recruitment() {
               </div>
             ) : (
               <div className="space-y-4">
-                {applications.map((app) => <ApplicationCard key={app.id} app={app} />)}
+                {applications.map((app) => <ApplicationCard key={app.id} app={app} onView={() => setViewing(app)} />)}
               </div>
             )}
           </section>
@@ -321,11 +346,13 @@ export default function Recruitment() {
           </aside>
         </div>
       </main>
+
+      <ApplicationAnswersModal app={viewing} onClose={() => setViewing(null)} />
     </div>
   )
 }
 
-function ApplicationCard({ app }: { app: ApplicantDashboardApplication }) {
+function ApplicationCard({ app, onView }: { app: ApplicantDashboardApplication; onView: () => void }) {
   return (
     <article className="rounded-lg border border-lineSoft bg-ivory/40 p-5">
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
@@ -357,10 +384,66 @@ function ApplicationCard({ app }: { app: ApplicantDashboardApplication }) {
         )}
       </div>
       {app.applicant_message && (
-        <div className="mt-4 rounded-md border border-accent/20 bg-accentSoft/50 px-3.5 py-2.5 text-[13px] text-inkSoft whitespace-pre-wrap">
+        <div className="mt-4 rounded-md border border-accent/20 bg-accentSoft/50 px-3.5 py-2.5 text-[13px] text-inkSoft whitespace-pre-wrap break-words">
           {app.applicant_message}
         </div>
       )}
+      <div className="mt-4 flex justify-end">
+        <button className="btn-ghost btn-sm" onClick={onView}><FileText size={13} /> View submitted answers</button>
+      </div>
     </article>
+  )
+}
+
+function ApplicationAnswersModal({ app, onClose }: { app: ApplicantDashboardApplication | null; onClose: () => void }) {
+  const responses = orderedApplicationResponses(app?.responses)
+  return (
+    <Modal open={!!app} onClose={onClose} title={app ? `Application ${app.reference}` : ''}>
+      {app && (
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusChip status={app.status_label} />
+            <span className="text-[12px] text-muted">Submitted {formatDateTime(app.applied_at)}</span>
+          </div>
+          <div className="grid grid-cols-3 gap-3 text-[12.5px]">
+            <div className="rounded-md bg-ivory border border-lineSoft px-3 py-2">
+              <div className="text-[10.5px] uppercase tracking-micro text-muted">Age</div>
+              <div className="text-inkSoft mt-0.5">{app.age ?? '·'}</div>
+            </div>
+            <div className="rounded-md bg-ivory border border-lineSoft px-3 py-2">
+              <div className="text-[10.5px] uppercase tracking-micro text-muted">Region</div>
+              <div className="text-inkSoft mt-0.5">{app.region || '·'}</div>
+            </div>
+            <div className="rounded-md bg-ivory border border-lineSoft px-3 py-2">
+              <div className="text-[10.5px] uppercase tracking-micro text-muted">Timezone</div>
+              <div className="text-inkSoft mt-0.5">{app.timezone || '·'}</div>
+            </div>
+          </div>
+          {app.applicant_message && (
+            <div className="rounded-md border border-accent/20 bg-accentSoft/50 px-3.5 py-2.5 text-[13px] text-inkSoft whitespace-pre-wrap break-words">
+              {app.applicant_message}
+            </div>
+          )}
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-micro text-muted mb-3">Your answers</div>
+            {responses.length === 0 ? (
+              <div className="text-[13px] text-muted">No responses recorded.</div>
+            ) : (
+              <div className="space-y-4 max-h-[50vh] overflow-y-auto pr-1">
+                {responses.map(([q, a]) => {
+                  const qnum = APPLICATION_QUESTION_NUMBERS[q]
+                  return (
+                    <div key={q}>
+                      <div className="text-[12px] font-medium text-muted mb-1">{qnum ? `${qnum}. ` : ''}{q}</div>
+                      <div className="text-[13.5px] text-inkSoft whitespace-pre-wrap break-words">{a}</div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </Modal>
   )
 }

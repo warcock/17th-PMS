@@ -193,17 +193,8 @@ export function displayName(user: any, member: any | null = null): string {
   return member?.nick || user?.global_name || user?.username || 'Applicant'
 }
 
-export async function discordInviteUrl(guildId = REQUIRED_GUILD_ID): Promise<string> {
-  try {
-    const res = await fetch(`https://discord.com/api/guilds/${guildId}/widget.json`)
-    if (res.ok) {
-      const data = await res.json()
-      if (data?.instant_invite) return data.instant_invite
-    }
-  } catch {
-    // fall through to the channel deep link
-  }
-  return `https://discord.com/channels/${guildId}`
+export async function discordInviteUrl(_guildId = REQUIRED_GUILD_ID): Promise<string> {
+  return optionalEnv('DISCORD_INVITE_URL') || 'https://discord.gg/UCYNfZkaSg'
 }
 
 export async function sendDiscordDM(userId: string, content: string): Promise<boolean> {
@@ -216,7 +207,10 @@ export async function sendDiscordDM(userId: string, content: string): Promise<bo
       },
       body: JSON.stringify({ recipient_id: userId }),
     })
-    if (!channelRes.ok) return false
+    if (!channelRes.ok) {
+      console.warn(`discord DM channel create failed for ${userId}: ${channelRes.status} ${await channelRes.text().catch(() => '')}`)
+      return false
+    }
     const channel = await channelRes.json()
     const messageRes = await discordFetch(`/channels/${channel.id}/messages`, {
       method: 'POST',
@@ -226,8 +220,13 @@ export async function sendDiscordDM(userId: string, content: string): Promise<bo
       },
       body: JSON.stringify({ content: content.slice(0, 1900) }),
     })
-    return messageRes.ok
-  } catch {
+    if (!messageRes.ok) {
+      console.warn(`discord DM send failed for ${userId}: ${messageRes.status} ${await messageRes.text().catch(() => '')}`)
+      return false
+    }
+    return true
+  } catch (e) {
+    console.warn(`discord DM error for ${userId}:`, e)
     return false
   }
 }
