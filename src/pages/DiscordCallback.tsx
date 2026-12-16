@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { exchangeDiscordSession, DiscordSessionExchange } from '../lib/discord'
+import { exchangeDiscordSession, DiscordSessionExchange, LANDING_DISCORD_RETURN } from '../lib/discord'
 import { supabase } from '../lib/supabase'
 import { Landmark, AlertCircle } from 'lucide-react'
 import { Spinner } from '../components/ui/spinner'
@@ -20,6 +20,22 @@ async function applySession(session: DiscordSessionExchange): Promise<string | n
     refresh_token: session.refresh_token!,
   })
   return error ? error.message : null
+}
+
+/** Landing sign-in resolves after the session exists, once we know whether this Discord account is linked personnel. */
+async function destinationFor(next: string | undefined): Promise<string> {
+  const target = next || '/recruitment'
+  if (target !== LANDING_DISCORD_RETURN) return target
+  const { data: auth } = await supabase.auth.getSession()
+  const userId = auth.session?.user?.id
+  if (!userId) return '/applications'
+  const { data, error } = await supabase
+    .from('user_profiles')
+    .select('user_id')
+    .eq('user_id', userId)
+    .maybeSingle()
+  if (error || !data) return '/applications'
+  return '/app'
 }
 
 export default function DiscordCallback() {
@@ -56,7 +72,7 @@ export default function DiscordCallback() {
             setBusy(false)
             return
           }
-          navigate(session.next || '/recruitment', { replace: true })
+          navigate(await destinationFor(session.next), { replace: true })
           return
         }
       } catch { /* corrupted cache · fall through to exchange */ }
@@ -87,7 +103,7 @@ export default function DiscordCallback() {
           setBusy(false)
           return
         }
-        navigate(session.next || '/recruitment', { replace: true })
+        navigate(await destinationFor(session.next), { replace: true })
       } catch (e: any) {
         if (alive) {
           setError(e?.message || 'Discord sign-in failed.')

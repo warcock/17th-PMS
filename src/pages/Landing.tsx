@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom'
 import { Link, useNavigate } from 'react-router-dom'
 import { supabase, isDevelopmentMode } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
-import { fetchApplicantDashboard, applicantUpdateNotice } from '../lib/discord'
+import { fetchApplicantDashboard, applicantUpdateNotice, LANDING_DISCORD_RETURN } from '../lib/discord'
 import type { ApplicantDashboardProfile } from '../types/recruitment'
 import {
   Landmark, Menu, X, ArrowRight, ShieldCheck, Users, Network, Star,
@@ -421,7 +421,7 @@ export default function Landing() {
                   </>
                 ) : (
                   <>
-                    <DiscordAuthButton returnTo="/recruitment" label="Continue with Discord" />
+                    <DiscordAuthButton returnTo={LANDING_DISCORD_RETURN} label="Continue with Discord" />
                     <Link to="/apply" className="inline-flex items-center gap-2 border border-cream/35 text-cream font-medium text-[13.5px] px-6 py-3 rounded-md hover:bg-cream/10 transition-colors">
                       Apply for Interview <ArrowRight size={15} />
                     </Link>
@@ -683,7 +683,7 @@ export default function Landing() {
                   </>
                 ) : (
                   <>
-                    <DiscordAuthButton returnTo="/recruitment" label="Continue with Discord" />
+                    <DiscordAuthButton returnTo={LANDING_DISCORD_RETURN} label="Continue with Discord" />
                     <Link to="/apply" className="inline-flex items-center gap-2 border border-cream/35 text-cream font-medium text-[13.5px] px-6 py-3 rounded-md hover:bg-cream/10 transition-colors">
                       Apply for Interview <ArrowRight size={15} />
                     </Link>

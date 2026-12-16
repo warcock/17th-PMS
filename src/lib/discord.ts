@@ -7,6 +7,9 @@ function functionsBase(): string {
   return `${url.replace(/\/$/, '')}/functions/v1`
 }
 
+/** Landing-page Discord sign-in. The callback sends employees to /app and everyone else to /applications. */
+export const LANDING_DISCORD_RETURN = '/auth/landing'
+
 export function startDiscordOAuth(returnTo = '/recruitment'): void {
   const params = new URLSearchParams({
     action: 'start',

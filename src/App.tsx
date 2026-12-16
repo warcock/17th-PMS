@@ -43,6 +43,7 @@ import { ShieldAlert } from 'lucide-react'
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, userProfile, profileLoaded, loading, isDevelopment } = useAuth()
   const { loading: dbLoading } = useDatabase()
+  const location = useLocation()
 
   if (loading || dbLoading || (!isDevelopment && !!user && !profileLoaded)) {
     return (
@@ -89,9 +90,24 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
 
   if (!user && !isDevelopment) return <Navigate to="/login" />
   // Discord-authenticated applicants get a session but no staff profile —
-  // keep them out of the personnel dashboard entirely.
-  if (!isDevelopment && user && !userProfile) return <Navigate to="/recruitment" replace />
+  // keep them out of the personnel dashboard. The applications queue is the
+  // one staff page they are sent to after landing-page Discord sign-in.
+  const onApplications = location.pathname === '/applications' || location.pathname.startsWith('/applications/')
+  if (!isDevelopment && user && !userProfile && !onApplications) return <Navigate to="/recruitment" replace />
   return <>{children}</>
+}
+
+/** Applications queue. Signed-in applicants have no staff profile, so the permission gate would block the page they were just sent to. */
+function ApplicationsEntry() {
+  const { userProfile, isDevelopment } = useAuth()
+  if (!isDevelopment && !userProfile) return <Applications />
+  return <RequirePerm perm="applications.view"><Applications /></RequirePerm>
+}
+
+function ApplicationDossierEntry() {
+  const { userProfile, isDevelopment } = useAuth()
+  if (!isDevelopment && !userProfile) return <ApplicationDossier />
+  return <RequirePerm perm="applications.view"><ApplicationDossier /></RequirePerm>
 }
 
 /** Client-side gate for new modules · RLS remains the real enforcement. */
@@ -222,8 +238,8 @@ function App() {
               <Route path="permissions" element={<RequirePerm perm="permissions.manage"><Permissions /></RequirePerm>} />
 
               {/* Recruitment */}
-              <Route path="applications" element={<RequirePerm perm="applications.view"><Applications /></RequirePerm>} />
-              <Route path="applications/:id" element={<RequirePerm perm="applications.view"><ApplicationDossier /></RequirePerm>} />
+              <Route path="applications" element={<ApplicationsEntry />} />
+              <Route path="applications/:id" element={<ApplicationDossierEntry />} />
               <Route path="trainees" element={<RequirePerm perm="trainees.view"><Trainees /></RequirePerm>} />
               <Route path="blacklist" element={<RequirePerm perm="blacklist.view"><Blacklist /></RequirePerm>} />
 
