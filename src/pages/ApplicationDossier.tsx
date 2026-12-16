@@ -10,6 +10,7 @@ import {
   restrictionEligibleOn, restrictionStatus, RESTRICTION_DAYS,
   TraineeQueueRow, applicantDisplayName, orderedApplicationResponses,
   applicationResponseFlag, APPLICATION_QUESTION_NUMBERS,
+  ApplicantProfileRow,
 } from '../types/recruitment'
 import { Modal, Field, EmptyState, StatusChip, DefRow } from '../components/ui'
 import { formatDate } from '../lib/seed'
@@ -33,6 +34,7 @@ export default function ApplicationDossier() {
   const apps = useModuleTable<ApplicationRow>('applications')
   const restrictions = useModuleTable<ApplicantRestrictionRow>('applicant_restrictions')
   const traineeQueue = useModuleTable<TraineeQueueRow>('trainee_queue')
+  const applicantProfiles = useModuleTable<ApplicantProfileRow>('applicant_profiles')
 
   const [decisionModal, setDecisionModal] = useState<'accept_app' | 'deny_app' | 'pass' | 'fail' | null>(null)
   const flash = useToast()
@@ -158,6 +160,29 @@ export default function ApplicationDossier() {
 
   const responses = orderedApplicationResponses(app.responses)
 
+  const applicantProfile = applicantProfiles.rows.find((p) =>
+    (app.discord_id && p.discord_user_id === app.discord_id) || p.id === app.applicant_profile_id
+  )
+  const applicantApps = apps.rows
+    .filter((a) => (app.discord_id && a.discord_id === app.discord_id) || (applicantProfile && a.applicant_profile_id === applicantProfile.id))
+    .sort((a, b) => (b.applied_at || '').localeCompare(a.applied_at || ''))
+  const applicantRestrictions = restrictions.rows
+    .filter((r) => (app.discord_id && r.discord_id === app.discord_id) || (applicantProfile && r.applicant_profile_id === applicantProfile.id))
+    .sort((a, b) => (b.denied_on || '').localeCompare(a.denied_on || ''))
+  const today = new Date().toISOString().slice(0, 10)
+  const hasOpenApplication = applicantApps.some((a) => !['denied', 'withdrawn', 'blacklisted'].includes(a.status))
+  const activeRestriction = applicantRestrictions.find((r) => r.active && (r.permanent || r.eligible_on > today))
+  const eligibilityLabel = hasOpenApplication
+    ? 'Open application on file'
+    : activeRestriction?.permanent
+      ? 'Permanent Restriction'
+      : activeRestriction
+        ? `Restricted until ${formatDate(activeRestriction.eligible_on)}`
+        : 'Eligible to reapply'
+  const linkedPersonnel = applicantProfile?.personnel_id
+    ? db?.personnel.find((p) => p.id === applicantProfile.personnel_id)
+    : null
+
   return (
     <div className="max-w-4xl">
       <Link to="/applications" className="btn-ghost btn-sm mb-5 inline-flex"><ArrowLeft size={14} /> Applications</Link>
@@ -224,6 +249,85 @@ export default function ApplicationDossier() {
           </div>
         )}
       </div>
+
+      {/* Discord applicant verification + history */}
+      <section className="card p-6 mb-5">
+        <div className="flex items-start gap-4 flex-wrap">
+          {app.avatar_url ? (
+            <img src={app.avatar_url} alt="" className="w-16 h-16 rounded-full border border-lineSoft bg-ivory" />
+          ) : (
+            <div className="w-16 h-16 rounded-full bg-navyDeep text-cream flex items-center justify-center text-[18px] font-semibold">
+              {(applicantProfile?.server_nickname || app.discord_username || app.applicant_name || 'A').slice(0, 2).toUpperCase()}
+            </div>
+          )}
+          <div className="min-w-0 flex-1">
+            <div className="eyebrow mb-1">Discord applicant</div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="font-serif text-[20px] font-semibold tracking-tight">
+                {applicantProfile?.server_nickname || app.discord_nickname || app.discord_global_name || app.discord_username || 'Unlinked legacy applicant'}
+              </h2>
+              <StatusChip status={applicantProfile?.membership_status === 'member' ? 'Active' : applicantProfile?.membership_status === 'not_member' ? 'Suspended' : 'Pending Review'} />
+            </div>
+            <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5 text-[12.5px] text-muted">
+              {app.discord_username && <span>Username · <span className="font-mono">@{app.discord_username}</span></span>}
+              {app.discord_global_name && <span>Display name · {app.discord_global_name}</span>}
+              {(applicantProfile?.server_nickname || app.discord_nickname) && <span>Server nickname · {applicantProfile?.server_nickname || app.discord_nickname}</span>}
+              {app.discord_id && <span>Discord ID · <span className="font-mono">{app.discord_id}</span></span>}
+              {applicantProfile && <span>Membership · {applicantProfile.membership_status === 'member' ? `Verified ${applicantProfile.membership_verified_at ? formatDate(applicantProfile.membership_verified_at.slice(0, 10)) : '·'}` : applicantProfile.membership_status === 'not_member' ? 'Not a member' : 'Unknown'}</span>}
+              {linkedPersonnel && <span>Personnel · <Link to={`/personnel/${linkedPersonnel.id}`} className="text-accent hover:underline">{linkedPersonnel.fullName}</Link></span>}
+              {!app.discord_id && <span>This application predates Discord verification.</span>}
+            </div>
+          </div>
+          <div className="text-right">
+            <div className="text-[10.5px] uppercase tracking-micro text-muted">Reapplication eligibility</div>
+            <div className="text-[13px] font-semibold mt-1">{eligibilityLabel}</div>
+          </div>
+        </div>
+
+        <div className="mt-5 grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-micro text-muted mb-2">Application history</div>
+            {applicantApps.length === 0 ? (
+              <div className="text-[12.5px] text-muted">No linked applications found.</div>
+            ) : (
+              <div className="space-y-2">
+                {applicantApps.map((a) => (
+                  <div key={a.id} className="rounded-md border border-lineSoft bg-ivory/50 px-3 py-2.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="font-mono text-[11px] text-muted">{a.reference || a.id.slice(0, 8)}</div>
+                      <div className="text-[12.5px] text-inkSoft truncate">{a.applicant_name} · {formatDate(a.applied_at?.slice(0, 10))}</div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {a.final_decision && <span className="text-[11px] text-muted max-w-[180px] truncate">{a.final_decision}</span>}
+                      <StatusChip status={APPLICATION_STATUS_LABELS[a.status]} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-micro text-muted mb-2">Restrictions</div>
+            {applicantRestrictions.length === 0 ? (
+              <div className="text-[12.5px] text-muted">No restrictions on file.</div>
+            ) : (
+              <div className="space-y-2">
+                {applicantRestrictions.map((r) => (
+                  <div key={r.id} className="rounded-md border border-lineSoft bg-ivory/50 px-3 py-2.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="text-[12.5px] font-semibold">{r.permanent ? 'Permanent restriction' : 'Reapplication restriction'}</div>
+                      <StatusChip status={restrictionStatus(r)} />
+                    </div>
+                    <div className="text-[11.5px] text-muted mt-1">
+                      Denied {formatDate(r.denied_on)} · {r.permanent ? 'No automatic eligibility date' : `Eligible ${formatDate(r.eligible_on)}`}{r.reason ? ` · ${r.reason}` : ''}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
 
       {/* tabs */}
       <div className="space-y-5">

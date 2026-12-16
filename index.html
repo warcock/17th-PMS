@@ -9,7 +9,7 @@
     <script>
       // Apply saved/system theme before first paint to avoid a flash.
       try {
-        var pub = ['/', '/apply', '/login'].some(function (p) {
+        var pub = ['/', '/apply', '/login', '/recruitment', '/auth'].some(function (p) {
           return p === '/' ? location.pathname === '/' : location.pathname === p || location.pathname.indexOf(p + '/') === 0
         })
         var t = localStorage.getItem('sasp-theme')

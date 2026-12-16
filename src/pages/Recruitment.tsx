@@ -1,0 +1,353 @@
+import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { useAuth } from '../contexts/AuthContext'
+import { isDevelopmentMode } from '../lib/supabase'
+import { fetchApplicantDashboard, recheckDiscordMembership } from '../lib/discord'
+import DiscordAuthButton from '../components/DiscordAuthButton'
+import {
+  ApplicantDashboard,
+  ApplicantDashboardApplication,
+} from '../types/recruitment'
+import { StatusChip } from '../components/ui'
+import {
+  AlertCircle, ArrowLeft, CheckCircle2, Clock, ExternalLink, FileText,
+  Landmark, Loader2, LogOut, RefreshCw, UserCheck,
+} from 'lucide-react'
+
+function formatDateTime(iso: string | null | undefined): string {
+  if (!iso) return '·'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10)
+  return d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+}
+
+function formatDate(iso: string | null | undefined): string {
+  if (!iso) return '·'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10)
+  return d.toLocaleDateString(undefined, { dateStyle: 'medium' })
+}
+
+function initials(name: string): string {
+  return name.split(/\s+/).filter(Boolean).slice(0, 2).map((x) => x[0]).join('').toUpperCase() || 'A'
+}
+
+export default function Recruitment() {
+  const { user, loading: authLoading, signOut } = useAuth()
+  const [data, setData] = useState<ApplicantDashboard | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [rechecking, setRechecking] = useState(false)
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const dashboard = await fetchApplicantDashboard()
+      if (!dashboard.ok) throw new Error(dashboard.error || 'Could not load your recruitment dashboard.')
+      setData(dashboard)
+    } catch (e: any) {
+      setError(e?.message || 'Could not load your recruitment dashboard.')
+      setData(null)
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (authLoading) return
+    if (!user) {
+      setData(null)
+      setLoading(false)
+      return
+    }
+    void load()
+  }, [authLoading, load, user])
+
+  const recheck = async () => {
+    setRechecking(true)
+    setError('')
+    try {
+      await recheckDiscordMembership()
+      await load()
+    } catch (e: any) {
+      setError(e?.message || 'Membership recheck failed.')
+    } finally {
+      setRechecking(false)
+    }
+  }
+
+  if (authLoading || (user && loading)) {
+    return (
+      <div className="min-h-screen bg-ivory text-ink grain flex items-center justify-center">
+        <div className="text-center">
+          <Loader2 size={24} className="mx-auto mb-3 animate-spin text-accent" />
+          <div className="text-[13.5px] text-muted">Loading your recruitment dashboard…</div>
+        </div>
+      </div>
+    )
+  }
+
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-navyDeep text-cream grain">
+        <header className="border-b border-cream/10 bg-navyDeep/60 backdrop-blur">
+          <div className="max-w-5xl mx-auto px-5 h-16 flex items-center justify-between">
+            <Link to="/" className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-md bg-cream/10 text-cream flex items-center justify-center"><Landmark size={17} /></div>
+              <div className="leading-tight">
+                <div className="text-[13.5px] font-semibold tracking-tight">San Andreas State Police</div>
+                <div className="text-[9.5px] uppercase tracking-micro text-cream/50">Recruitment</div>
+              </div>
+            </Link>
+            <Link to="/" className="btn-ghost btn-sm !border-cream/20 !bg-cream/5 !text-cream/80 hover:!text-cream"><ArrowLeft size={13} /> Back</Link>
+          </div>
+        </header>
+        <main className="max-w-2xl mx-auto px-5 py-16">
+          <div className="card !rounded-md p-8 sm:p-10 text-center">
+            <div className="eyebrow mb-2">Applicant portal</div>
+            <h1 className="font-serif text-[30px] font-semibold tracking-tight mb-3">Sign in with Discord</h1>
+            <p className="text-[14px] text-inkSoft leading-relaxed mb-7">
+              SASP recruitment requires Discord authentication and membership in the official SASP Discord server.
+              Your Discord ID is used as your permanent applicant identity.
+            </p>
+            <DiscordAuthButton returnTo="/recruitment" className="flex justify-center" />
+            {isDevelopmentMode && <div className="mt-4 text-[12px] text-muted">Demo mode cannot authenticate with Discord.</div>}
+          </div>
+        </main>
+      </div>
+    )
+  }
+
+  if (error && !data) {
+    return (
+      <div className="min-h-screen bg-ivory text-ink grain">
+        <main className="max-w-2xl mx-auto px-5 py-16">
+          <div className="card !rounded-md p-8 text-center">
+            <div className="w-12 h-12 rounded-full bg-brickSoft text-brick flex items-center justify-center mx-auto mb-4"><AlertCircle size={22} /></div>
+            <h1 className="font-serif text-[24px] font-semibold mb-2">Dashboard unavailable</h1>
+            <p className="text-[13.5px] text-muted mb-6">{error}</p>
+            <div className="flex flex-wrap justify-center gap-2">
+              <button className="btn-primary" onClick={() => void load()}>Retry</button>
+              <DiscordAuthButton returnTo="/recruitment" label="Sign in with Discord again" />
+              <button className="btn-ghost" onClick={() => void signOut()}>Sign out</button>
+            </div>
+          </div>
+        </main>
+      </div>
+    )
+  }
+
+  if (!data?.profile) return null
+  const profile = data.profile
+  const applications = [...(data.applications || [])].sort((a, b) => a.applied_at.localeCompare(b.applied_at))
+  const history = [...(data.history || [])].sort((a, b) => a.created_at.localeCompare(b.created_at))
+  const restrictions = data.restrictions || []
+  const eligibility = data.eligibility
+  const isMember = profile.membership_status === 'member'
+
+  return (
+    <div className="min-h-screen bg-ivory text-ink grain">
+      <header className="border-b border-lineSoft bg-surface/80 backdrop-blur sticky top-0 z-40">
+        <div className="max-w-5xl mx-auto px-5 h-16 flex items-center justify-between">
+          <Link to="/" className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-md bg-navyDeep text-cream flex items-center justify-center"><Landmark size={17} /></div>
+            <div className="leading-tight">
+              <div className="text-[13.5px] font-semibold tracking-tight">San Andreas State Police</div>
+              <div className="text-[9.5px] uppercase tracking-micro text-muted">Applicant dashboard</div>
+            </div>
+          </Link>
+          <div className="flex items-center gap-2">
+            <Link to="/apply" className="btn-ghost btn-sm">Application</Link>
+            <button className="btn-ghost btn-sm" onClick={() => void signOut()}><LogOut size={13} /> Sign out</button>
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-5xl mx-auto px-5 py-10 sm:py-14">
+        {error && (
+          <div className="mb-5 rounded-lg border border-brick/20 bg-brickSoft/60 px-4 py-3 text-[13px] text-brick flex items-center gap-2">
+            <AlertCircle size={15} /> {error}
+          </div>
+        )}
+
+        <section className="card !rounded-md p-6 sm:p-8 mb-6">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-5">
+            {profile.avatar_url ? (
+              <img src={profile.avatar_url} alt="" className="w-20 h-20 rounded-full border border-lineSoft bg-ivory" />
+            ) : (
+              <div className="w-20 h-20 rounded-full bg-navyDeep text-cream flex items-center justify-center text-[22px] font-semibold">{initials(profile.server_nickname || profile.discord_username)}</div>
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="eyebrow mb-1">Discord identity</div>
+              <h1 className="font-serif text-[28px] font-semibold tracking-tight truncate">{profile.server_nickname || profile.discord_global_name || profile.discord_username}</h1>
+              <div className="text-[13px] text-muted mt-1 flex flex-wrap gap-x-3 gap-y-1">
+                {profile.discord_global_name && <span>Display name · {profile.discord_global_name}</span>}
+                <span className="font-mono">@{profile.discord_username || 'unknown'}</span>
+                <span className="font-mono text-[11px]">ID {profile.discord_user_id}</span>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <StatusChip status={isMember ? 'Active' : profile.membership_status === 'not_member' ? 'Suspended' : 'Pending Review'} />
+                <span className="text-[12px] text-muted">
+                  {isMember ? `Verified ${formatDateTime(profile.membership_verified_at)}` : profile.membership_status === 'not_member' ? 'Not a server member' : 'Verification unavailable'}
+                </span>
+              </div>
+            </div>
+            <button className="btn-ghost btn-sm self-start sm:self-center" onClick={() => void recheck()} disabled={rechecking}>
+              {rechecking ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />} Recheck membership
+            </button>
+          </div>
+        </section>
+
+        {!isMember && (
+          <section className="card !rounded-md p-6 sm:p-8 mb-6 border-brick/30">
+            <div className="flex flex-col sm:flex-row sm:items-start gap-4">
+              <div className="w-11 h-11 rounded-full bg-brickSoft text-brick flex items-center justify-center shrink-0"><AlertCircle size={20} /></div>
+              <div className="flex-1">
+                <h2 className="font-serif text-[22px] font-semibold">SASP Discord membership required</h2>
+                <p className="text-[13.5px] text-inkSoft leading-relaxed mt-1">
+                  {profile.membership_status === 'unknown'
+                    ? 'Your Discord membership could not be verified right now. Recheck membership or try again later.'
+                    : 'You authenticated with Discord, but you are not currently a member of the required SASP Discord server. Join the server, then recheck membership to continue your application.'}
+                </p>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <a href={profile.invite_url || `https://discord.com/channels/${profile.guild_id}`} target="_blank" rel="noreferrer" className="btn-primary">
+                    <ExternalLink size={14} /> Join Discord Server
+                  </a>
+                  <button className="btn-ghost" onClick={() => void recheck()} disabled={rechecking}>I joined · recheck</button>
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {eligibility && (
+          <section className="card !rounded-md p-5 sm:p-6 mb-6">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+              <div className="flex-1">
+                <div className="eyebrow mb-1">Reapplication eligibility</div>
+                {eligibility.can_apply ? (
+                  <div className="text-[14px] text-inkSoft flex items-center gap-2"><CheckCircle2 size={16} className="text-sage" /> You are eligible to submit a new application.</div>
+                ) : eligibility.reason === 'open_application' ? (
+                  <div className="text-[14px] text-inkSoft flex items-center gap-2"><Clock size={16} className="text-amber" /> You already have an open application. You can view it below without submitting another.</div>
+                ) : eligibility.permanent ? (
+                  <div className="text-[14px] text-inkSoft flex items-center gap-2"><AlertCircle size={16} className="text-brick" /> A permanent recruitment restriction is on file. Contact authorized staff if you believe this is incorrect.</div>
+                ) : (
+                  <div className="text-[14px] text-inkSoft flex items-center gap-2"><Clock size={16} className="text-amber" /> You can reapply on {formatDate(eligibility.eligible_on)} · {eligibility.days_remaining} day{eligibility.days_remaining === 1 ? '' : 's'} remaining.</div>
+                )}
+              </div>
+              {isMember && eligibility.can_apply && (
+                <Link to="/apply" className="btn-primary"><FileText size={14} /> Start application</Link>
+              )}
+              {isMember && eligibility.reason === 'open_application' && applications.length > 0 && (
+                <a href="#applications" className="btn-ghost"><UserCheck size={14} /> View applications</a>
+              )}
+            </div>
+          </section>
+        )}
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <section id="applications" className="lg:col-span-2 card !rounded-md p-6">
+            <div className="flex items-center justify-between mb-5">
+              <div>
+                <div className="eyebrow">Application history</div>
+                <h2 className="font-serif text-[22px] font-semibold mt-1">Your applications</h2>
+              </div>
+              <span className="text-[12px] text-muted">{applications.length} record{applications.length === 1 ? '' : 's'}</span>
+            </div>
+            {applications.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-lineSoft bg-ivory/50 px-5 py-10 text-center">
+                <FileText size={22} className="mx-auto text-muted mb-3" />
+                <div className="text-[14px] font-semibold">No applications yet</div>
+                <div className="text-[12.5px] text-muted mt-1">Submit your first SASP interview application when you are eligible.</div>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {applications.map((app) => <ApplicationCard key={app.id} app={app} />)}
+              </div>
+            )}
+          </section>
+
+          <aside className="space-y-6">
+            <section className="card !rounded-md p-6">
+              <div className="eyebrow mb-4">Status timeline</div>
+              {history.length === 0 ? (
+                <div className="text-[13px] text-muted">No status updates yet.</div>
+              ) : (
+                <ol className="space-y-4">
+                  {history.map((event) => (
+                    <li key={event.id} className="relative pl-5">
+                      <span className="absolute left-0 top-1.5 w-2 h-2 rounded-full bg-accent" />
+                      <div className="text-[13px] font-semibold">{event.label}</div>
+                      {event.note && <div className="text-[12px] text-muted mt-0.5">{event.note}</div>}
+                      <div className="text-[11px] text-muted mt-0.5">{formatDateTime(event.created_at)}</div>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </section>
+
+            {restrictions.length > 0 && (
+              <section className="card !rounded-md p-6">
+                <div className="eyebrow mb-4">Restrictions</div>
+                <div className="space-y-3">
+                  {restrictions.map((r) => (
+                    <div key={r.id} className="rounded-lg border border-lineSoft bg-ivory/50 p-3.5">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="text-[13px] font-semibold">{r.permanent ? 'Permanent restriction' : 'Reapplication restriction'}</div>
+                        <StatusChip status={r.active ? (r.permanent ? 'Permanent Restriction' : 'Active Restriction') : 'Expired'} />
+                      </div>
+                      <div className="text-[12px] text-muted mt-1.5">
+                        Denied {formatDate(r.denied_on)} · {r.permanent ? 'No automatic eligibility date' : `Eligible ${formatDate(r.eligible_on)}`}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+          </aside>
+        </div>
+      </main>
+    </div>
+  )
+}
+
+function ApplicationCard({ app }: { app: ApplicantDashboardApplication }) {
+  return (
+    <article className="rounded-lg border border-lineSoft bg-ivory/40 p-5">
+      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+        <div>
+          <div className="font-mono text-[12px] text-muted">{app.reference}</div>
+          <div className="font-serif text-[18px] font-semibold mt-1">{app.status_label}</div>
+          <div className="text-[12.5px] text-muted mt-1">Submitted {formatDateTime(app.applied_at)}</div>
+        </div>
+        <StatusChip status={app.status_label} />
+      </div>
+      <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-[12.5px]">
+        {app.interview_scheduled_at && (
+          <div className="rounded-md bg-surface border border-lineSoft px-3 py-2">
+            <div className="text-[10.5px] uppercase tracking-micro text-muted">Interview scheduled</div>
+            <div className="text-inkSoft mt-0.5">{formatDateTime(app.interview_scheduled_at)}</div>
+          </div>
+        )}
+        {app.interview_completed_at && (
+          <div className="rounded-md bg-surface border border-lineSoft px-3 py-2">
+            <div className="text-[10.5px] uppercase tracking-micro text-muted">Interview completed</div>
+            <div className="text-inkSoft mt-0.5">{formatDateTime(app.interview_completed_at)}</div>
+          </div>
+        )}
+        {app.decided_at && (
+          <div className="rounded-md bg-surface border border-lineSoft px-3 py-2">
+            <div className="text-[10.5px] uppercase tracking-micro text-muted">Decision date</div>
+            <div className="text-inkSoft mt-0.5">{formatDate(app.decided_at)}</div>
+          </div>
+        )}
+      </div>
+      {app.applicant_message && (
+        <div className="mt-4 rounded-md border border-accent/20 bg-accentSoft/50 px-3.5 py-2.5 text-[13px] text-inkSoft whitespace-pre-wrap">
+          {app.applicant_message}
+        </div>
+      )}
+    </article>
+  )
+}

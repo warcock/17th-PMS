@@ -35,6 +35,9 @@ import GraduatedCadets from './pages/GraduatedCadets'
 import Login from './pages/Login'
 import Landing from './pages/Landing'
 import Apply from './pages/Apply'
+import Recruitment from './pages/Recruitment'
+import DiscordCallback from './pages/DiscordCallback'
+import DiscordOAuthForward from './pages/DiscordOAuthForward'
 import { ShieldAlert } from 'lucide-react'
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -117,7 +120,7 @@ function RequirePerm({ perm, children }: { perm: string; children: React.ReactNo
  */
 // morph transitions are a public-site treatment only · the internal
 // personnel system keeps instant page changes
-const PUBLIC_PATHS = ['/', '/apply', '/login']
+const PUBLIC_PATHS = ['/', '/apply', '/login', '/recruitment', '/auth']
 const isPublicPath = (p: string) => PUBLIC_PATHS.some((x) => (x === '/' ? p === '/' : p === x || p.startsWith(x + '/')))
 
 function ViewTransitionLinks() {
@@ -185,6 +188,9 @@ function App() {
             {/* public pages */}
             <Route path="/" element={<Landing />} />
             <Route path="/apply" element={<Apply />} />
+            <Route path="/recruitment" element={<Recruitment />} />
+            <Route path="/auth/discord/callback" element={<DiscordOAuthForward />} />
+            <Route path="/auth/discord" element={<DiscordCallback />} />
             <Route path="/login" element={<Login />} />
             <Route
               path="/*"

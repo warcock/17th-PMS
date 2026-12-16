@@ -1,14 +1,28 @@
-import { useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { supabase, isDevelopmentMode } from '../lib/supabase'
+import { useAuth } from '../contexts/AuthContext'
+import { isDevelopmentMode } from '../lib/supabase'
+import {
+  fetchApplicantDashboard,
+  recheckDiscordMembership,
+  submitApplicantApplication,
+} from '../lib/discord'
+import DiscordAuthButton from '../components/DiscordAuthButton'
 import FoldSend from '../components/FoldSend'
-import { Landmark, ArrowLeft, CheckCircle2, AlertCircle } from 'lucide-react'
+import { ApplicantDashboard } from '../types/recruitment'
+import {
+  Landmark, ArrowLeft, CheckCircle2, AlertCircle, Loader2, RefreshCw, ExternalLink, FileText,
+} from 'lucide-react'
 
 // ─── Official SASP interview application · question order matches the
-// department's standard form. Answers are stored in applications.responses
-// keyed by these labels so they render in the internal dossier.
+// department's standard form. Discord identity is verified server-side and is
+// not editable on this form.
 const QUESTIONS = {
+  discord: 'What is your Discord Name and ID?',
+  age: 'What is your (Out of Character) Age?',
   inCityName: 'In-city name (IC)',
+  region: 'What region are you in? (North America / Europe / Asia etc…)',
+  timezone: 'Timezone',
   whyJoin: 'Why do you want to join SASP?',
   leExperience: 'Do you have any previous police roleplay experience? If so, please elaborate.',
   otherCharacter: 'Do you have another character in city? If yes, is he/she a criminal or gang member? What is their name? If your soul is in a gang, what gang are they affiliated with?',
@@ -36,8 +50,6 @@ const TIMEZONES = (() => {
 const YES_NO = ['Yes', 'No'] as const
 
 interface FormState {
-  discordName: string
-  discordId: string
   age: string
   inCityName: string
   region: string
@@ -53,7 +65,7 @@ interface FormState {
 }
 
 const EMPTY: FormState = {
-  discordName: '', discordId: '', age: '', inCityName: '', region: '', timezone: '',
+  age: '', inCityName: '', region: '', timezone: '',
   whyJoin: '', leExperience: '', otherCharacter: '',
   recording: '', interviewAccept: '', rpRules: '', rulesAck: '', rulesExplanation: '',
 }
@@ -63,21 +75,67 @@ function wordCount(s: string) {
 }
 
 export default function Apply() {
+  const { user, loading: authLoading } = useAuth()
+  const [dashboard, setDashboard] = useState<ApplicantDashboard | null>(null)
+  const [dashboardLoading, setDashboardLoading] = useState(true)
+  const [dashboardError, setDashboardError] = useState('')
+  const [rechecking, setRechecking] = useState(false)
+
   const [form, setForm] = useState<FormState>(EMPTY)
   const [errors, setErrors] = useState<Partial<Record<keyof FormState, string>>>({})
   const [serverError, setServerError] = useState('')
   const [submitted, setSubmitted] = useState<{ ref: string } | null>(null)
   const resultRef = useRef<{ ref: string } | null>(null)
 
+  const loadDashboard = useCallback(async () => {
+    setDashboardLoading(true)
+    setDashboardError('')
+    try {
+      const data = await fetchApplicantDashboard()
+      if (!data.ok) throw new Error(data.error || 'Could not load your applicant profile.')
+      setDashboard(data)
+    } catch (e: any) {
+      setDashboard(null)
+      setDashboardError(e?.message || 'Could not load your applicant profile.')
+    } finally {
+      setDashboardLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (authLoading) return
+    if (!user || isDevelopmentMode) {
+      setDashboard(null)
+      setDashboardLoading(false)
+      return
+    }
+    void loadDashboard()
+  }, [authLoading, loadDashboard, user])
+
+  const recheck = async () => {
+    setRechecking(true)
+    setDashboardError('')
+    try {
+      await recheckDiscordMembership()
+      await loadDashboard()
+    } catch (e: any) {
+      setDashboardError(e?.message || 'Membership recheck failed.')
+    } finally {
+      setRechecking(false)
+    }
+  }
+
   const set = (k: keyof FormState) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
     setForm((f) => ({ ...f, [k]: e.target.value }))
     setErrors((er) => ({ ...er, [k]: undefined }))
   }
 
+  const profile = dashboard?.profile
+  const eligibility = dashboard?.eligibility
+  const isMember = profile?.membership_status === 'member'
+
   const validate = (): boolean => {
     const er: typeof errors = {}
-    if (!form.discordName.trim()) er.discordName = 'Enter your Discord name.'
-    if (form.discordId.trim().length < 5) er.discordId = 'Enter your Discord user ID (right-click profile → Copy User ID).'
     const age = parseInt(form.age, 10)
     if (!form.age || isNaN(age) || age < 18 || age > 120) er.age = 'Applicants must be at least 18 years old.'
     if (!form.inCityName.trim()) er.inCityName = 'Enter the name your character uses in the city.'
@@ -101,42 +159,45 @@ export default function Apply() {
     setServerError('')
     resultRef.current = null
     if (!validate()) throw new Error('validation failed')
-    if (isDevelopmentMode) {
-      setServerError('Applications require the live Supabase connection. Demo mode cannot submit.')
-      throw new Error('demo mode')
+    if (!profile || !isMember) {
+      setServerError('Discord authentication and SASP server membership are required before submitting.')
+      throw new Error('not verified')
     }
-    const { data, error } = await supabase.rpc('public_submit_application', {
-      p_applicant_name: form.discordName.trim(),
-      p_discord_username: form.discordName.trim(),
-      p_discord_id: form.discordId.trim(),
-      p_age: parseInt(form.age, 10),
-      p_region: form.region.trim(),
-      p_timezone: form.timezone,
-      p_responses: {
-        'What is your Discord Name and ID?': `${form.discordName.trim()} · ID ${form.discordId.trim()}`,
-        'What is your (Out of Character) Age?': form.age,
-        [QUESTIONS.inCityName]: form.inCityName.trim(),
-        'What region are you in? (North America / Europe / Asia etc…)': form.region.trim(),
-        'Timezone': form.timezone,
-        [QUESTIONS.whyJoin]: form.whyJoin.trim(),
-        [QUESTIONS.leExperience]: form.leExperience.trim() || 'None',
-        [QUESTIONS.otherCharacter]: form.otherCharacter.trim() || 'None',
-        [QUESTIONS.recording]: form.recording,
-        [QUESTIONS.interviewAccept]: form.interviewAccept,
-        [QUESTIONS.rpRules]: form.rpRules,
-        [QUESTIONS.rulesAck]: form.rulesAck,
-        [QUESTIONS.rulesExplanation]: form.rulesExplanation.trim(),
-      },
-    })
-    if (error) {
-      setServerError(error.message || 'Submission failed. Please try again.')
-      throw error
+    if (!eligibility?.can_apply) {
+      setServerError('You are not currently eligible to submit a new application.')
+      throw new Error('not eligible')
     }
-    if (!data?.ok) {
-      setServerError(data?.error || 'Submission failed. Please try again.')
-      throw new Error('rejected')
+    try {
+      const data = await submitApplicantApplication({
+        age: parseInt(form.age, 10),
+        region: form.region.trim(),
+        timezone: form.timezone,
+        responses: {
+          [QUESTIONS.discord]: `${profile.discord_global_name || profile.discord_username} · @${profile.discord_username} · ID ${profile.discord_user_id}`,
+          [QUESTIONS.age]: form.age,
+          [QUESTIONS.inCityName]: form.inCityName.trim(),
+          [QUESTIONS.region]: form.region.trim(),
+          [QUESTIONS.timezone]: form.timezone,
+          [QUESTIONS.whyJoin]: form.whyJoin.trim(),
+          [QUESTIONS.leExperience]: form.leExperience.trim() || 'None',
+          [QUESTIONS.otherCharacter]: form.otherCharacter.trim() || 'None',
+          [QUESTIONS.recording]: form.recording,
+          [QUESTIONS.interviewAccept]: form.interviewAccept,
+          [QUESTIONS.rpRules]: form.rpRules,
+          [QUESTIONS.rulesAck]: form.rulesAck,
+          [QUESTIONS.rulesExplanation]: form.rulesExplanation.trim(),
+        },
+      })
+      resultRef.current = { ref: data.reference || 'Submitted' }
+    } catch (e: any) {
+      const data = e?.data
+      if (data?.membership_status === 'not_member') {
+        setServerError('You must be a member of the SASP Discord server to submit an application.')
+      } else {
+        setServerError(e?.message || 'Submission failed. Please try again.')
+      }
+      throw e
     }
-    resultRef.current = { ref: data.ref }
   }
 
   // Enter-key submission path — same flow, swaps to confirmation immediately.
@@ -177,6 +238,84 @@ export default function Apply() {
     </div>
   )
 
+  const gate = () => {
+    if (authLoading || dashboardLoading) {
+      return (
+        <div className="card !rounded-md p-10 text-center">
+          <Loader2 size={22} className="mx-auto mb-3 animate-spin text-accent" />
+          <div className="text-[13.5px] text-muted">Verifying your Discord applicant profile…</div>
+        </div>
+      )
+    }
+
+    if (!user || isDevelopmentMode || !dashboard) {
+      return (
+        <div className="card !rounded-md p-8 sm:p-10 text-center">
+          <div className="eyebrow mb-2">Discord verification</div>
+          <h2 className="font-serif text-[26px] font-semibold tracking-tight mb-3">Continue with Discord</h2>
+          <p className="text-[14px] text-inkSoft leading-relaxed max-w-md mx-auto mb-6">
+            SASP recruitment requires Discord sign-in and membership in the official SASP Discord server.
+            {dashboardError ? ` ${dashboardError}` : ''}
+          </p>
+          <DiscordAuthButton returnTo="/apply" className="flex justify-center" />
+          {dashboardError && !user && <div className="mt-3 text-[12px] text-muted">If you already signed in, your session may have expired.</div>}
+        </div>
+      )
+    }
+
+    if (!isMember) {
+      const invite = profile?.invite_url || `https://discord.com/channels/${profile?.guild_id || '1423708431881211916'}`
+      return (
+        <div className="card !rounded-md p-8 sm:p-10">
+          <div className="flex flex-col sm:flex-row gap-5">
+            {profile?.avatar_url && <img src={profile.avatar_url} alt="" className="w-20 h-20 rounded-full border border-lineSoft bg-ivory" />}
+            <div className="flex-1">
+              <div className="eyebrow mb-2">Membership required</div>
+              <h2 className="font-serif text-[26px] font-semibold tracking-tight">Join the SASP Discord server</h2>
+              <p className="text-[14px] text-inkSoft leading-relaxed mt-2">
+                {profile?.membership_status === 'unknown'
+                  ? 'Your Discord account is authenticated, but SASP server membership could not be verified right now. Recheck membership or try again later.'
+                  : `Your Discord account is authenticated${profile?.server_nickname ? ` as ${profile.server_nickname}` : ''}, but you are not a member of the required SASP Discord server. Membership is verified server-side before an application can be submitted.`}
+              </p>
+              <div className="mt-6 flex flex-wrap gap-2">
+                <a href={invite} target="_blank" rel="noreferrer" className="btn-primary"><ExternalLink size={14} /> Join Discord Server</a>
+                <button className="btn-ghost" onClick={() => void recheck()} disabled={rechecking}>
+                  {rechecking ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />} I joined · recheck
+                </button>
+                <Link to="/recruitment" className="btn-ghost">View dashboard</Link>
+              </div>
+            </div>
+          </div>
+        </div>
+      )
+    }
+
+    if (!eligibility?.can_apply) {
+      return (
+        <div className="card !rounded-md p-8 sm:p-10 text-center">
+          <div className="w-12 h-12 rounded-full bg-amberSoft text-amber flex items-center justify-center mx-auto mb-4"><AlertCircle size={22} /></div>
+          <div className="eyebrow mb-2">Application status</div>
+          <h2 className="font-serif text-[26px] font-semibold tracking-tight mb-3">You cannot submit right now</h2>
+          <p className="text-[14px] text-inkSoft leading-relaxed max-w-md mx-auto mb-6">
+            {eligibility?.reason === 'open_application'
+              ? 'You already have an open application. You can review its status and history from your recruitment dashboard.'
+              : eligibility?.permanent
+                ? 'A permanent recruitment restriction is on file for this Discord account.'
+                : `Your next eligible application date is ${eligibility?.eligible_on ? new Date(eligibility.eligible_on + 'T00:00:00Z').toLocaleDateString() : 'pending'}${eligibility?.days_remaining ? ` (${eligibility.days_remaining} day${eligibility.days_remaining === 1 ? '' : 's'} remaining)` : ''}.`}
+          </p>
+          <div className="flex flex-wrap justify-center gap-2">
+            <Link to="/recruitment" className="btn-primary"><FileText size={14} /> View recruitment dashboard</Link>
+            <DiscordAuthButton returnTo="/apply" label="Re-authenticate Discord" />
+          </div>
+        </div>
+      )
+    }
+
+    return null
+  }
+
+  const canRenderForm = !authLoading && !dashboardLoading && !!user && !isDevelopmentMode && !!dashboard && isMember && !!eligibility?.can_apply
+
   return (
     <div className="min-h-screen text-ink grain">
       {/* hero backdrop · same precinct photo treatment as the login page */}
@@ -197,7 +336,10 @@ export default function Apply() {
               <div className="text-[9.5px] uppercase tracking-micro text-cream/50">Interview application</div>
             </div>
           </Link>
-          <Link to="/" className="btn-ghost btn-sm !border-cream/20 !bg-cream/5 !text-cream/80 hover:!text-cream"><ArrowLeft size={13} /> Back</Link>
+          <div className="flex items-center gap-2">
+            <Link to="/recruitment" className="btn-ghost btn-sm !border-cream/20 !bg-cream/5 !text-cream/80 hover:!text-cream">Dashboard</Link>
+            <Link to="/" className="btn-ghost btn-sm !border-cream/20 !bg-cream/5 !text-cream/80 hover:!text-cream"><ArrowLeft size={13} /> Back</Link>
+          </div>
         </div>
       </header>
 
@@ -218,38 +360,32 @@ export default function Apply() {
               <div className="text-[10.5px] font-semibold uppercase tracking-micro text-muted mb-1">Application reference</div>
               <div className="font-mono text-[18px] font-semibold text-navy tracking-wide">{submitted.ref}</div>
             </div>
-            <div>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Link to="/recruitment" className="btn-primary">View recruitment dashboard</Link>
               <Link to="/" className="btn-ghost">Return to SASP home</Link>
             </div>
           </div>
-        ) : (
+        ) : canRenderForm && profile ? (
           <>
             <div className="mb-8">
               <div className="eyebrow mb-2 !text-cream/50">Recruitment</div>
               <h1 className="font-serif text-[32px] font-semibold tracking-tight text-cream">Interview application</h1>
               <p className="text-[13.5px] text-cream/60 mt-2 leading-relaxed">
+                Signed in as <span className="text-cream font-medium">{profile.server_nickname || profile.discord_global_name || profile.discord_username}</span>.
                 Please answer every question honestly and completely. Your application is reviewed
                 only by authorized recruitment staff — it is never visible to the public.
               </p>
             </div>
 
             <form onSubmit={submit} className="card !rounded-md p-6 sm:p-8 space-y-7" noValidate>
-              {/* 1 · Discord name & ID */}
-              <div>
-                <div className="text-[13px] font-semibold text-ink mb-3">
-                  <span className="text-muted font-mono text-[11px] mr-1.5">1.</span>What is your Discord Name and ID?
+              {/* 1 · verified Discord identity */}
+              <div className="rounded-lg border border-lineSoft bg-ivory/50 px-4 py-3.5">
+                <div className="text-[13px] font-semibold text-ink mb-1">
+                  <span className="text-muted font-mono text-[11px] mr-1.5">1.</span>Discord identity verified
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="label" htmlFor="f-discordName">Discord name</label>
-                    <input id="f-discordName" className="input" value={form.discordName} onChange={set('discordName')} placeholder="e.g. .warcock" autoComplete="off" maxLength={64} />
-                    {err('discordName')}
-                  </div>
-                  <div>
-                    <label className="label" htmlFor="f-discordId">Discord ID</label>
-                    <input id="f-discordId" className="input" value={form.discordId} onChange={set('discordId')} placeholder="e.g. 677879580639625216" autoComplete="off" maxLength={32} />
-                    {err('discordId')}
-                  </div>
+                <div className="text-[12.5px] text-muted">
+                  {profile.discord_global_name || profile.discord_username} · @{profile.discord_username} · ID {profile.discord_user_id}
+                  {profile.server_nickname ? ` · Server nickname ${profile.server_nickname}` : ''}
                 </div>
               </div>
 
@@ -354,6 +490,8 @@ export default function Apply() {
               </div>
             </form>
           </>
+        ) : (
+          gate()
         )}
       </main>
     </div>

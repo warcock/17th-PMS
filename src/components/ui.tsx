@@ -71,6 +71,14 @@ const statusStyles: Record<string, string> = {
   'Blacklisted': 'bg-brickSoft text-brick',
   'Active Restriction': 'bg-brickSoft text-brick',
   'Eligible to Reapply': 'bg-sageSoft text-sage',
+  // applicant-facing application labels
+  'Submitted': 'bg-accentSoft text-accent',
+  'Under Review': 'bg-amberSoft text-amber',
+  'Awaiting Interview': 'bg-navyDeep text-cream',
+  'Interview Scheduled': 'bg-navyDeep text-cream',
+  'Interview Completed': 'bg-sageSoft text-sage',
+  'Withdrawn': 'bg-sand text-muted',
+  'Permanent Restriction': 'bg-brickSoft text-brick',
 }
 
 const statusDot: Record<string, string> = {
@@ -98,6 +106,13 @@ const statusDot: Record<string, string> = {
   'Blacklisted': 'bg-brick',
   'Active Restriction': 'bg-brick',
   'Eligible to Reapply': 'bg-sage',
+  'Submitted': 'bg-accent',
+  'Under Review': 'bg-amber',
+  'Awaiting Interview': 'bg-navyDeep',
+  'Interview Scheduled': 'bg-navyDeep',
+  'Interview Completed': 'bg-sage',
+  'Withdrawn': 'bg-muted',
+  'Permanent Restriction': 'bg-brick',
 }
 
 export function StatusChip({ status, dot = false }: { status: string; dot?: boolean }) {

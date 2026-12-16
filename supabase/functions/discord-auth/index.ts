@@ -1,0 +1,391 @@
+import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4'
+import {
+  REQUIRED_GUILD_ID,
+  anonClient,
+  clientIp,
+  consumeRateLimit,
+  discordAvatarUrl,
+  discordInviteUrl,
+  displayName,
+  env,
+  getCurrentGuildMember,
+  jsonResponse,
+  optionalEnv,
+  randomPassword,
+  randomToken,
+  serviceClient,
+  sha256Hex,
+} from '../_shared/discord.ts'
+
+const DISCORD_AUTHORIZE_URL = 'https://discord.com/oauth2/authorize'
+const DISCORD_TOKEN_URL = 'https://discord.com/api/oauth2/token'
+const DISCORD_ME_URL = 'https://discord.com/api/users/@me'
+
+function redirect(location: string): Response {
+  return new Response(null, { status: 302, headers: { location } })
+}
+
+function requestOrigin(req: Request): string {
+  const origin = new URL(req.url).origin
+  // The edge runtime can report http internally; public Supabase endpoints are
+  // always https (Discord rejects http redirect URIs).
+  if (origin.startsWith('http://') && !origin.includes('localhost') && !origin.includes('127.0.0.1')) {
+    return `https://${origin.slice('http://'.length)}`
+  }
+  return origin
+}
+
+// Frontend origin for post-OAuth redirects. Set APP_BASE_URL (or PUBLIC_SITE_URL)
+// to the public site origin, e.g. https://sasp.example.com or http://localhost:5173.
+function appBaseUrl(req: Request): string {
+  const configured = optionalEnv('APP_BASE_URL') || optionalEnv('PUBLIC_SITE_URL')
+  return (configured || requestOrigin(req)).replace(/\/+$/, '')
+}
+
+// Discord redirects the browser to the FRONTEND origin so the consent screen
+// shows the public site domain (e.g. 17th-pms.vercel.app) instead of
+// *.supabase.co. The frontend /auth/discord/callback route forwards code+state
+// to this function's ?action=callback endpoint.
+function redirectUri(req: Request): string {
+  return optionalEnv('DISCORD_REDIRECT_URI') || `${appBaseUrl(req)}/auth/discord/callback`
+}
+
+function safeReturnTo(value: string | null): string {
+  if (value && value.startsWith('/') && !value.startsWith('//')) return value
+  return '/recruitment'
+}
+
+function authErrorRedirect(req: Request, code: string): Response {
+  return redirect(`${appBaseUrl(req)}/auth/discord?error=${encodeURIComponent(code)}`)
+}
+
+async function readJson(req: Request): Promise<any> {
+  try {
+    return await req.json()
+  } catch {
+    return {}
+  }
+}
+
+async function start(req: Request, url: URL): Promise<Response> {
+  if (req.method !== 'GET') return jsonResponse({ ok: false, error: 'Method not allowed' }, 405)
+  const supabase = serviceClient()
+  const ip = clientIp(req)
+  if (!(await consumeRateLimit(supabase, `discord-auth:start:${ip}`, 20, 600))) {
+    return jsonResponse({ ok: false, error: 'Too many authentication attempts. Please try again later.' }, 429)
+  }
+
+  const state = randomToken(24)
+  const stateHash = await sha256Hex(state)
+  const returnTo = safeReturnTo(url.searchParams.get('return_to'))
+  const { error } = await supabase.from('discord_oauth_states').insert({
+    state_hash: stateHash,
+    return_to: returnTo,
+    created_ip: ip,
+    expires_at: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
+  })
+  if (error) throw error
+
+  const authorize = new URL(DISCORD_AUTHORIZE_URL)
+  authorize.searchParams.set('client_id', env('DISCORD_CLIENT_ID'))
+  authorize.searchParams.set('redirect_uri', redirectUri(req))
+  authorize.searchParams.set('response_type', 'code')
+  authorize.searchParams.set('scope', 'identify guilds.members.read')
+  authorize.searchParams.set('state', state)
+  return redirect(authorize.toString())
+}
+
+async function exchangeDiscordCode(req: Request, code: string): Promise<{ me: any; token: any }> {
+  const body = new URLSearchParams({
+    client_id: env('DISCORD_CLIENT_ID'),
+    client_secret: env('DISCORD_CLIENT_SECRET'),
+    grant_type: 'authorization_code',
+    code,
+    redirect_uri: redirectUri(req),
+  })
+  const tokenRes = await fetch(DISCORD_TOKEN_URL, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body,
+  })
+  if (!tokenRes.ok) {
+    const text = await tokenRes.text().catch(() => '')
+    throw new Error(`Discord token exchange failed (${tokenRes.status}) ${text.slice(0, 200)}`)
+  }
+  const token = await tokenRes.json()
+  if (!token?.access_token) throw new Error('Discord token exchange returned no access token')
+
+  const meRes = await fetch(DISCORD_ME_URL, {
+    headers: { authorization: `Bearer ${token.access_token}` },
+  })
+  if (!meRes.ok) throw new Error(`Discord identity lookup failed (${meRes.status})`)
+  const me = await meRes.json()
+  if (!me?.id || !/^\d{17,20}$/.test(String(me.id)) || me.bot) {
+    throw new Error('Discord returned an invalid user identity')
+  }
+  if (!token?.access_token) throw new Error('Discord token exchange returned no access token')
+  return { me, token }
+}
+
+async function createDiscordAuthUser(
+  supabase: SupabaseClient,
+  email: string,
+  discordId: string,
+  me: any,
+): Promise<string> {
+  const password = randomPassword()
+  const { data, error } = await supabase.auth.admin.createUser({
+    email,
+    password,
+    email_confirm: true,
+    app_metadata: { provider: 'discord', discord_user_id: discordId },
+    user_metadata: {
+      discord_username: me.username || '',
+      discord_global_name: me.global_name || me.username || '',
+      discord_avatar: me.avatar || '',
+    },
+  })
+  if (!error && data.user) return data.user.id
+
+  const { data: list, error: listError } = await supabase.auth.admin.listUsers({ page: 1, perPage: 1000 })
+  if (!listError) {
+    const existing = (list?.users || []).find((u: any) => u.email === email)
+    if (existing) return existing.id
+  }
+  throw error || new Error('Failed to create applicant auth user')
+}
+
+async function ensureProfileAndSessionCode(
+  supabase: SupabaseClient,
+  me: any,
+  member: any | null,
+  membershipStatus: 'member' | 'not_member' | 'unknown',
+  returnTo: string,
+  oauthToken: any,
+): Promise<string> {
+  const discordId = String(me.id)
+  const guildId = optionalEnv('DISCORD_GUILD_ID') || REQUIRED_GUILD_ID
+  const email = `discord_${discordId}@sasp-discord.local`
+
+  const { data: existing, error: existingError } = await supabase
+    .from('applicant_profiles')
+    .select('id, supabase_user_id')
+    .eq('discord_user_id', discordId)
+    .maybeSingle()
+  if (existingError) throw existingError
+
+  let supabaseUserId: string | null = existing?.supabase_user_id || null
+  if (supabaseUserId) {
+    const { data: authUser, error: authError } = await supabase.auth.admin.getUserById(supabaseUserId)
+    if (authError || !authUser.user) supabaseUserId = null
+  }
+  if (!supabaseUserId) {
+    supabaseUserId = await createDiscordAuthUser(supabase, email, discordId, me)
+  }
+
+  const now = new Date().toISOString()
+  const verifiedAt = membershipStatus === 'member' ? now : null
+  const { data: profileRow, error: profileError } = await supabase.from('applicant_profiles').upsert({
+    supabase_user_id: supabaseUserId,
+    discord_user_id: discordId,
+    auth_email: email,
+    discord_username: me.username || '',
+    discord_global_name: me.global_name || me.username || '',
+    server_nickname: displayName(me, member),
+    avatar_url: discordAvatarUrl(me, member, guildId),
+    guild_id: guildId,
+    membership_status: membershipStatus,
+    membership_verified_at: verifiedAt,
+    invite_url: await discordInviteUrl(guildId),
+    last_authenticated_at: now,
+    updated_at: now,
+  }, { onConflict: 'discord_user_id' })
+    .select('id')
+    .single()
+  if (profileError) throw profileError
+  const profileId = profileRow?.id || null
+
+  // OAuth tokens are stored service-role only (applicant_discord_tokens has no
+  // client policies) so later membership re-checks can reuse them.
+  if (profileId && oauthToken?.access_token) {
+    const expiresIn = typeof oauthToken.expires_in === 'number' ? oauthToken.expires_in : 604800
+    const { error: tokenError } = await supabase.from('applicant_discord_tokens').upsert({
+      applicant_profile_id: profileId,
+      access_token: oauthToken.access_token,
+      refresh_token: oauthToken.refresh_token || '',
+      expires_at: new Date(Date.now() + expiresIn * 1000).toISOString(),
+      updated_at: now,
+    }, { onConflict: 'applicant_profile_id' })
+    if (tokenError) throw tokenError
+  }
+
+  const sessionCode = randomToken(32)
+  const sessionHash = await sha256Hex(sessionCode)
+  const { error: sessionError } = await supabase.from('discord_session_codes').insert({
+    code_hash: sessionHash,
+    supabase_user_id: supabaseUserId,
+    return_to: returnTo,
+    expires_at: new Date(Date.now() + 2 * 60 * 1000).toISOString(),
+  })
+  if (sessionError) throw sessionError
+  return sessionCode
+}
+
+async function callback(req: Request, url: URL): Promise<Response> {
+  if (req.method !== 'GET') return jsonResponse({ ok: false, error: 'Method not allowed' }, 405)
+  const supabase = serviceClient()
+  const ip = clientIp(req)
+  if (!(await consumeRateLimit(supabase, `discord-auth:callback:${ip}`, 30, 600))) {
+    return authErrorRedirect(req, 'rate_limited')
+  }
+
+  if (url.searchParams.get('error')) return authErrorRedirect(req, 'oauth_denied')
+  const code = url.searchParams.get('code')
+  const state = url.searchParams.get('state')
+  if (!code || !state) return authErrorRedirect(req, 'missing_params')
+
+  const stateHash = await sha256Hex(state)
+  const { data: stateRow, error: stateError } = await supabase
+    .from('discord_oauth_states')
+    .select('state_hash, return_to, expires_at, used_at')
+    .eq('state_hash', stateHash)
+    .maybeSingle()
+  if (stateError) throw stateError
+  if (!stateRow || stateRow.used_at || new Date(stateRow.expires_at).getTime() < Date.now()) {
+    return authErrorRedirect(req, 'invalid_state')
+  }
+
+  const { data: consumed, error: consumeError } = await supabase
+    .from('discord_oauth_states')
+    .update({ used_at: new Date().toISOString() })
+    .eq('state_hash', stateHash)
+    .is('used_at', null)
+    .select('state_hash')
+  if (consumeError) throw consumeError
+  if (!consumed?.length) return authErrorRedirect(req, 'invalid_state')
+
+  let exchanged: { me: any; token: any }
+  try {
+    exchanged = await exchangeDiscordCode(req, code)
+  } catch (error) {
+    console.error('Discord OAuth exchange failed', error)
+    return authErrorRedirect(req, 'token_exchange')
+  }
+  const { me, token } = exchanged
+
+  const guildId = optionalEnv('DISCORD_GUILD_ID') || REQUIRED_GUILD_ID
+  // Membership is verified with the user's own OAuth token (guilds.members.read
+  // scope) — the bot does not need to be in the guild for verification.
+  const memberResult = await getCurrentGuildMember(token.access_token, guildId)
+  const membershipStatus = memberResult.status === 200
+    ? 'member'
+    : (memberResult.status === 404 ? 'not_member' : 'unknown')
+
+  try {
+    const sessionCode = await ensureProfileAndSessionCode(
+      supabase,
+      me,
+      memberResult.member,
+      membershipStatus,
+      safeReturnTo(stateRow.return_to),
+      token,
+    )
+    return redirect(`${appBaseUrl(req)}/auth/discord?code=${encodeURIComponent(sessionCode)}`)
+  } catch (error) {
+    console.error('Discord applicant profile/session failed', error)
+    return authErrorRedirect(req, 'profile_failed')
+  }
+}
+
+async function exchange(req: Request): Promise<Response> {
+  if (req.method !== 'POST') return jsonResponse({ ok: false, error: 'Method not allowed' }, 405)
+  const supabase = serviceClient()
+  const ip = clientIp(req)
+  if (!(await consumeRateLimit(supabase, `discord-auth:exchange:${ip}`, 30, 600))) {
+    return jsonResponse({ ok: false, error: 'Too many session exchanges. Please try again.' }, 429)
+  }
+
+  const body = await readJson(req)
+  const code = typeof body?.code === 'string' ? body.code.trim() : ''
+  if (!code) return jsonResponse({ ok: false, error: 'Missing session code.' }, 400)
+
+  const codeHash = await sha256Hex(code)
+  const { data: sessionRow, error: sessionError } = await supabase
+    .from('discord_session_codes')
+    .select('supabase_user_id, return_to, expires_at, used_at')
+    .eq('code_hash', codeHash)
+    .maybeSingle()
+  if (sessionError) throw sessionError
+  if (!sessionRow || sessionRow.used_at || new Date(sessionRow.expires_at).getTime() < Date.now()) {
+    return jsonResponse({ ok: false, error: 'This sign-in link expired. Please authenticate with Discord again.' }, 400)
+  }
+
+  const { data: consumed, error: consumeError } = await supabase
+    .from('discord_session_codes')
+    .update({ used_at: new Date().toISOString() })
+    .eq('code_hash', codeHash)
+    .is('used_at', null)
+    .select('supabase_user_id')
+  if (consumeError) throw consumeError
+  if (!consumed?.length) {
+    return jsonResponse({ ok: false, error: 'This sign-in link was already used.' }, 400)
+  }
+
+  const { data: profile, error: profileError } = await supabase
+    .from('applicant_profiles')
+    .select('auth_email')
+    .eq('supabase_user_id', sessionRow.supabase_user_id)
+    .maybeSingle()
+  if (profileError) throw profileError
+  if (!profile?.auth_email) {
+    return jsonResponse({ ok: false, error: 'Applicant profile is incomplete. Please authenticate again.' }, 400)
+  }
+
+  const password = randomPassword()
+  const { error: updateError } = await supabase.auth.admin.updateUserById(sessionRow.supabase_user_id, { password })
+  if (updateError) throw updateError
+
+  const auth = anonClient()
+  const { data: signIn, error: signInError } = await auth.auth.signInWithPassword({
+    email: profile.auth_email,
+    password,
+  })
+  if (signInError || !signIn.session) {
+    console.error('Discord applicant Supabase sign-in failed', signInError)
+    return jsonResponse({ ok: false, error: 'Could not create your recruitment session. Please try again.' }, 500)
+  }
+
+  return jsonResponse({
+    ok: true,
+    access_token: signIn.session.access_token,
+    refresh_token: signIn.session.refresh_token,
+    token_type: signIn.session.token_type,
+    expires_in: signIn.session.expires_in,
+    next: safeReturnTo(sessionRow.return_to),
+  })
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === 'OPTIONS') {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        'access-control-allow-origin': '*',
+        'access-control-allow-methods': 'GET,POST,OPTIONS',
+        'access-control-allow-headers': 'authorization,content-type,x-client-info,apikey',
+      },
+    })
+  }
+
+  try {
+    const url = new URL(req.url)
+    const action = url.searchParams.get('action')
+    if (action === 'start') return await start(req, url)
+    if (action === 'callback') return await callback(req, url)
+    if (action === 'exchange') return await exchange(req)
+    return jsonResponse({ ok: false, error: 'Unknown action' }, 404)
+  } catch (error) {
+    console.error('discord-auth failure', error)
+    return jsonResponse({ ok: false, error: 'Discord authentication failed. Please try again.' }, 500)
+  }
+})

@@ -77,7 +77,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setPersonnelId(data.personnel_id || null)
       setRole(data.role as UserRole)
     } else {
+      setUserProfile(null)
       setPersonnelId(null)
+      setRole('viewer')
     }
   }
 

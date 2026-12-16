@@ -6,6 +6,7 @@ import {
   ClipboardList, MessageSquare, UserCheck, FileCheck, ChevronDown, Mail,
 } from 'lucide-react'
 import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from '../components/ui/accordion'
+import DiscordAuthButton from '../components/DiscordAuthButton'
 
 // ─── Public recruitment copy · kept here so it can be edited without
 // touching layout. Do not state official requirements that aren't confirmed.
@@ -14,14 +15,14 @@ const RECRUITMENT_INFO = {
     'SASP recruits cadets throughout the year. If you are interested in serving San Andreas ' +
     'as a sworn member of the department, the first step is an interview application.',
   steps: [
-    { icon: ClipboardList, title: 'Submit an application', body: 'Complete the interview application with your Discord details and a short statement on why you want to join.' },
+    { icon: ClipboardList, title: 'Submit an application', body: 'Sign in with Discord, verify SASP server membership, then complete the interview application.' },
     { icon: MessageSquare, title: 'Recruitment review', body: 'The recruitment team reviews every submission and may reach out on Discord for additional information.' },
     { icon: UserCheck, title: 'Interview', body: 'Selected applicants are invited to an interview with department leadership.' },
     { icon: FileCheck, title: 'Decision & onboarding', body: 'Accepted applicants enter the trainee program and, upon completion, the cadet pipeline.' },
   ],
   eligibility: [
     'Be at least 18 years of age (out-of-character).',
-    'Hold an active Discord account and be reachable by the recruitment team.',
+    'Hold an active Discord account and be a member of the SASP Discord server.',
     'Be available for scheduled interviews and training commitments.',
     'Meet the department\u2019s conduct and professionalism standards.',
   ],
@@ -178,7 +179,8 @@ export default function Landing() {
             </Reveal>
             <Reveal immediate delay={340}>
               <div className="mt-9 flex flex-wrap items-center gap-3">
-                <Link to="/apply" className="inline-flex items-center gap-2 bg-cream text-navyDeep font-semibold text-[13.5px] px-6 py-3 rounded-md hover:bg-white transition-colors">
+                <DiscordAuthButton returnTo="/recruitment" label="Continue with Discord" />
+                <Link to="/apply" className="inline-flex items-center gap-2 border border-cream/35 text-cream font-medium text-[13.5px] px-6 py-3 rounded-md hover:bg-cream/10 transition-colors">
                   Apply for Interview <ArrowRight size={15} />
                 </Link>
                 <a href="#about" className="inline-flex items-center gap-2 border border-cream/35 text-cream font-medium text-[13.5px] px-6 py-3 rounded-md hover:bg-cream/10 transition-colors">
@@ -326,11 +328,14 @@ export default function Landing() {
               <div className="text-[11px] font-semibold uppercase tracking-micro text-cream/50 mb-3">Ready to apply?</div>
               <h3 className="font-serif text-[22px] font-semibold mb-2">Interview applications are open</h3>
               <p className="text-[13px] text-cream/60 leading-relaxed mb-6">
-                The application takes a few minutes. Have your Discord username and ID ready.
+                Sign in with Discord and verify SASP server membership to view your applicant dashboard or submit an interview application.
               </p>
-              <Link to="/apply" className="inline-flex items-center gap-2 bg-cream text-navyDeep font-semibold text-[13.5px] px-6 py-3 rounded-md hover:bg-white transition-colors">
-                Apply for Interview <ArrowRight size={15} />
-              </Link>
+              <div className="flex flex-wrap gap-3">
+                <DiscordAuthButton returnTo="/recruitment" label="Continue with Discord" />
+                <Link to="/apply" className="inline-flex items-center gap-2 border border-cream/35 text-cream font-medium text-[13.5px] px-6 py-3 rounded-md hover:bg-cream/10 transition-colors">
+                  Apply for Interview <ArrowRight size={15} />
+                </Link>
+              </div>
             </div>
             </Reveal>
           </div>
@@ -391,6 +396,9 @@ export default function Landing() {
               <div className="space-y-2.5">
                 <Link to="/apply" className="flex items-center gap-2 text-[13px] text-cream/70 hover:text-cream transition-colors">
                   <ClipboardList size={13} /> Apply for Interview
+                </Link>
+                <Link to="/recruitment" className="flex items-center gap-2 text-[13px] text-cream/70 hover:text-cream transition-colors">
+                  <UserCheck size={13} /> Applicant Dashboard
                 </Link>
                 <Link to="/login" className="flex items-center gap-2 text-[13px] text-cream/70 hover:text-cream transition-colors">
                   <Mail size={13} /> Personnel Login

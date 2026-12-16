@@ -38,12 +38,17 @@ export default function Blacklist() {
 
   const counts = useMemo(() => ({
     active: restrictions.rows.filter((r) => restrictionStatus(r, now) === 'Active Restriction').length,
+    permanent: restrictions.rows.filter((r) => restrictionStatus(r, now) === 'Permanent Restriction').length,
     eligible: restrictions.rows.filter((r) => restrictionStatus(r, now) === 'Eligible to Reapply').length,
     expired: restrictions.rows.filter((r) => restrictionStatus(r, now) === 'Expired').length,
   }), [restrictions.rows, now])
 
   const lift = async (r: ApplicantRestrictionRow) => {
-    await restrictions.update(r.id, { active: false })
+    await restrictions.update(r.id, {
+      active: false,
+      lifted_at: new Date().toISOString(),
+      lifted_by: userProfile?.display_name || 'Staff',
+    })
   }
 
   return (
@@ -56,7 +61,7 @@ export default function Blacklist() {
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6 max-w-2xl">
-        <div className="card p-4"><div className="text-[11px] uppercase tracking-micro text-muted">Active restrictions</div><div className="font-serif text-[26px] font-semibold text-brick mt-1">{counts.active}</div></div>
+        <div className="card p-4"><div className="text-[11px] uppercase tracking-micro text-muted">Active / permanent restrictions</div><div className="font-serif text-[26px] font-semibold text-brick mt-1">{counts.active + counts.permanent}</div></div>
         <div className="card p-4"><div className="text-[11px] uppercase tracking-micro text-muted">Eligible to reapply</div><div className="font-serif text-[26px] font-semibold text-sage mt-1">{counts.eligible}</div></div>
         <div className="card p-4"><div className="text-[11px] uppercase tracking-micro text-muted">Expired / lifted</div><div className="font-serif text-[26px] font-semibold text-muted mt-1">{counts.expired}</div></div>
       </div>
@@ -67,6 +72,7 @@ export default function Blacklist() {
           items={[
             { value: 'all', label: 'All' },
             { value: 'Active Restriction', label: 'Active Restriction' },
+            { value: 'Permanent Restriction', label: 'Permanent' },
             { value: 'Eligible to Reapply', label: 'Eligible to Reapply' },
             { value: 'Expired', label: 'Expired' },
           ]}
@@ -106,7 +112,7 @@ export default function Blacklist() {
                     </td>
                     <td className="px-4 py-3.5 text-[12.5px] text-inkSoft">{formatDate(r.denied_on)}</td>
                     <td className="px-4 py-3.5 text-[12px] text-muted max-w-[220px]"><span className="line-clamp-2">{r.reason || '·'}</span></td>
-                    <td className="px-4 py-3.5 text-[12.5px] text-inkSoft">{formatDate(r.eligible_on)}</td>
+                    <td className="px-4 py-3.5 text-[12.5px] text-inkSoft">{r.permanent ? 'Permanent' : formatDate(r.eligible_on)}</td>
                     <td className="px-4 py-3.5 text-[12.5px] text-inkSoft">
                       {status === 'Active Restriction' ? `${remaining} day${remaining === 1 ? '' : 's'}` : '·'}
                     </td>
@@ -143,8 +149,8 @@ function AddRestrictionModal({ open, actor, onClose, onSave }: {
   open: boolean; actor: string; onClose: () => void
   onSave: (row: Omit<ApplicantRestrictionRow, 'id'>) => Promise<void>
 }) {
-  const [f, setF] = useState({ applicant_name: '', discord_id: '', denied_on: new Date().toISOString().slice(0, 10), reason: '', notes: '' })
-  const set = (k: string, v: string) => setF((x) => ({ ...x, [k]: v }))
+  const [f, setF] = useState({ applicant_name: '', discord_id: '', denied_on: new Date().toISOString().slice(0, 10), reason: '', notes: '', permanent: false })
+  const set = (k: string, v: string | boolean) => setF((x) => ({ ...x, [k]: v }))
   const eligible = restrictionEligibleOn(f.denied_on)
 
   const submit = async () => {
@@ -159,10 +165,13 @@ function AddRestrictionModal({ open, actor, onClose, onSave }: {
       issued_by: actor,
       eligible_on: eligible,
       active: true,
+      permanent: f.permanent,
+      lifted_at: null,
+      lifted_by: '',
       notes: f.notes.trim(),
       created_at: now,
     })
-    setF({ applicant_name: '', discord_id: '', denied_on: new Date().toISOString().slice(0, 10), reason: '', notes: '' })
+    setF({ applicant_name: '', discord_id: '', denied_on: new Date().toISOString().slice(0, 10), reason: '', notes: '', permanent: false })
   }
 
   return (
@@ -176,6 +185,13 @@ function AddRestrictionModal({ open, actor, onClose, onSave }: {
         </div>
         <Field label="Reason"><textarea className="input min-h-[70px]" value={f.reason} onChange={(e) => set('reason', e.target.value)} /></Field>
         <Field label="Internal notes"><input className="input" value={f.notes} onChange={(e) => set('notes', e.target.value)} /></Field>
+        <label className="flex items-start gap-2.5 rounded-lg border border-lineSoft bg-ivory/50 px-3.5 py-3 cursor-pointer">
+          <input type="checkbox" className="mt-0.5" checked={f.permanent} onChange={(e) => set('permanent', e.target.checked)} />
+          <span>
+            <span className="block text-[13px] font-semibold text-ink">Permanent restriction</span>
+            <span className="block text-[12px] text-muted mt-0.5">Blocks reapplication until an authorized staff member lifts it. The 14-day date is ignored while permanent.</span>
+          </span>
+        </label>
         <div className="flex justify-end gap-2">
           <button className="btn-ghost" onClick={onClose}>Cancel</button>
           <button className="btn-primary" onClick={submit} disabled={!f.applicant_name.trim()}>Add restriction</button>

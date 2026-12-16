@@ -20,6 +20,12 @@ export interface ApplicationRow {
   decided_by: string
   decided_at: string | null
   cadet_id: string | null
+  applicant_profile_id?: string | null
+  reference?: string
+  discord_nickname?: string
+  discord_global_name?: string
+  avatar_url?: string
+  applicant_message?: string
   created_by: string | null
   created_at: string
   updated_at: string
@@ -48,6 +54,7 @@ export interface ApplicationReviewRow {
 export interface ApplicantRestrictionRow {
   id: string
   application_id: string | null
+  applicant_profile_id?: string | null
   applicant_name: string
   discord_id: string
   denied_on: string
@@ -55,8 +62,31 @@ export interface ApplicantRestrictionRow {
   issued_by: string
   eligible_on: string
   active: boolean
+  permanent?: boolean
+  lifted_at?: string | null
+  lifted_by?: string
   notes: string
   created_at: string
+}
+
+export interface ApplicantProfileRow {
+  id: string
+  supabase_user_id: string
+  discord_user_id: string
+  auth_email?: string
+  discord_username: string
+  discord_global_name: string
+  server_nickname: string
+  avatar_url: string
+  guild_id: string
+  membership_status: 'member' | 'not_member' | 'unknown'
+  membership_verified_at: string | null
+  invite_url: string
+  personnel_id: string | null
+  first_authenticated_at: string
+  last_authenticated_at: string
+  created_at: string
+  updated_at: string
 }
 
 export type TraineeStatus = 'waiting' | 'in_training' | 'completed' | 'removed'
@@ -266,15 +296,94 @@ export function restrictionEligibleOn(deniedOn: string): string {
   return d.toISOString().slice(0, 10)
 }
 
-export type RestrictionDisplay = 'Active Restriction' | 'Eligible to Reapply' | 'Expired'
+export type RestrictionDisplay = 'Active Restriction' | 'Eligible to Reapply' | 'Expired' | 'Permanent Restriction'
 
 export function restrictionStatus(r: ApplicantRestrictionRow, now: Date = new Date()): RestrictionDisplay {
   if (!r.active) return 'Expired'
+  if (r.permanent) return 'Permanent Restriction'
   const today = now.toISOString().slice(0, 10)
   return today >= r.eligible_on ? 'Eligible to Reapply' : 'Active Restriction'
 }
 
 export function restrictionDaysRemaining(r: ApplicantRestrictionRow, now: Date = new Date()): number {
+  if (r.permanent) return 0
   const ms = new Date(r.eligible_on + 'T00:00:00Z').getTime() - now.getTime()
   return Math.max(0, Math.ceil(ms / 86400000))
+}
+
+// ─── Applicant portal (Discord-authenticated) ────────────────────────────────
+
+export type ApplicantPublicStatus =
+  | 'Submitted'
+  | 'Under Review'
+  | 'Awaiting Interview'
+  | 'Interview Scheduled'
+  | 'Interview Completed'
+  | 'Accepted'
+  | 'Denied'
+  | 'Withdrawn'
+
+export interface ApplicantDashboardApplication {
+  id: string
+  reference: string
+  applied_at: string
+  status: ApplicationStatus
+  status_label: ApplicantPublicStatus
+  applicant_message: string | null
+  decided_at: string | null
+  interview_scheduled_at: string | null
+  interview_completed_at: string | null
+  cadet_id: string | null
+}
+
+export interface ApplicantDashboardHistoryEvent {
+  id: string
+  status: string
+  label: string
+  note: string
+  created_at: string
+}
+
+export interface ApplicantDashboardRestriction {
+  id: string
+  denied_on: string
+  eligible_on: string
+  permanent: boolean
+  active: boolean
+  created_at: string
+}
+
+export interface ApplicantDashboardProfile {
+  id: string
+  discord_user_id: string
+  discord_username: string
+  discord_global_name: string
+  server_nickname: string
+  avatar_url: string
+  guild_id: string
+  membership_status: 'member' | 'not_member' | 'unknown'
+  membership_verified_at: string | null
+  invite_url: string
+  personnel_id: string | null
+  first_authenticated_at: string
+  last_authenticated_at: string
+}
+
+export interface ApplicantEligibility {
+  can_apply: boolean
+  reason: 'open_application' | 'restricted' | ''
+  eligible_on: string | null
+  permanent: boolean
+  days_remaining: number
+  open_applications: number
+}
+
+export interface ApplicantDashboard {
+  ok: boolean
+  error?: string
+  profile?: ApplicantDashboardProfile
+  applications?: ApplicantDashboardApplication[]
+  history?: ApplicantDashboardHistoryEvent[]
+  restrictions?: ApplicantDashboardRestriction[]
+  eligibility?: ApplicantEligibility
 }
