@@ -243,14 +243,14 @@ export default function FoldSend({
                         opacity: [1, 1, 1, 0.92, 0]
                       }
                     : waiting
-                      ? { y: [0, -2, 0], rotate: [0, -4, 0] }
+                      ? { scale: [1, 1.045, 1] }
                       : { scale: 1, opacity: 1, x: 0, y: 0, rotate: 0, rotateX: 0 }
                 }
                 transition={
                   flying
                     ? { duration: flight / 1000, times: [0, 0.18, 0.46, 0.74, 1], ease: 'easeIn' }
                     : waiting
-                      ? { duration: 1.15, ease: 'easeInOut', repeat: Infinity }
+                      ? { duration: 1.4, ease: 'easeInOut', repeat: Infinity }
                       : { duration: reduce ? 0 : 0.18 }
                 }
               >

@@ -1,19 +1,22 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
-import { isDevelopmentMode } from '../lib/supabase'
+import { isDevelopmentMode, supabase } from '../lib/supabase'
 import { fetchApplicantDashboard, recheckDiscordMembership, applicantUpdateNotice } from '../lib/discord'
 import DiscordAuthButton from '../components/DiscordAuthButton'
 import {
   ApplicantDashboard,
   ApplicantDashboardApplication,
+  RECRUITMENT_EVENT_KIND_LABELS,
   orderedApplicationResponses,
   APPLICATION_QUESTION_NUMBERS,
 } from '../types/recruitment'
+import WeekCalendar, { mondayOf, formatTimeRange } from '../components/WeekCalendar'
+import EventDetailModal from '../components/EventDetailModal'
 import { StatusChip, Modal } from '../components/ui'
 import { Spinner } from '../components/ui/spinner'
 import {
-  AlertCircle, ArrowLeft, CheckCircle2, Clock, ExternalLink, FileText,
+  AlertCircle, ArrowLeft, CalendarDays, CheckCircle2, Clock, ExternalLink, FileText,
   Landmark, LogOut, RefreshCw, UserCheck,
 } from 'lucide-react'
 
@@ -44,6 +47,8 @@ export default function Recruitment() {
   const [notice, setNotice] = useState<string | null>(null)
   const [noticeDismissed, setNoticeDismissed] = useState(false)
   const [viewing, setViewing] = useState<ApplicantDashboardApplication | null>(null)
+  const [weekStart, setWeekStart] = useState(() => mondayOf(new Date()))
+  const [viewingEventId, setViewingEventId] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -156,12 +161,28 @@ export default function Recruitment() {
 
   if (!data?.profile) return null
   const profile = data.profile
-  const applications = [...(data.applications || [])].sort((a, b) => a.applied_at.localeCompare(b.applied_at))
+  const applications = [...(data.applications || [])].sort((a, b) => b.applied_at.localeCompare(a.applied_at))
   const history = [...(data.history || [])].sort((a, b) => a.created_at.localeCompare(b.created_at))
   const restrictions = data.restrictions || []
   const eligibility = data.eligibility
   const isMember = profile.membership_status === 'member'
   const isLinkedPersonnel = !!profile.personnel_id || eligibility?.reason === 'personnel'
+  // Approved applicants (accepted → trainee) get the shared interview/academy
+  // week calendar; everyone else sees the pipeline as before.
+  const applicationApproved = applications.some((a) => ['accepted', 'interviewee', 'trainee'].includes(a.status))
+  const scheduleEvents = data.events || []
+  const viewingEvent = viewingEventId ? scheduleEvents.find((e) => e.id === viewingEventId) || null : null
+
+  const toggleAttend = async (attend: boolean) => {
+    if (!viewingEvent) return
+    const { data: result, error } = await supabase.rpc('applicant_event_rsvp', {
+      p_event_id: viewingEvent.id,
+      p_attending: attend,
+    })
+    if (error) throw error
+    if (!result?.ok) throw new Error(result?.error || 'Could not update attendance.')
+    await load()
+  }
 
   return (
     <div className="min-h-screen text-ink grain">
@@ -284,6 +305,49 @@ export default function Recruitment() {
           </section>
         )}
 
+        {applicationApproved && (
+          <section className="card !rounded-md p-6 sm:p-7 mb-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-5">
+              <div>
+                <div className="eyebrow mb-1">Schedule</div>
+                <h2 className="font-serif text-[22px] font-semibold flex items-center gap-2">
+                  <CalendarDays size={19} className="text-accent" /> Interviews & academy
+                </h2>
+              </div>
+              <span className="text-[12px] text-muted">Times shown in your local timezone</span>
+            </div>
+            <WeekCalendar
+              events={scheduleEvents}
+              weekStart={weekStart}
+              onWeekChange={setWeekStart}
+              renderEvent={(ev) => {
+                const interview = ev.kind === 'interview'
+                return (
+                  <button
+                    type="button"
+                    onClick={() => setViewingEventId(ev.id)}
+                    className={`w-full text-left rounded-md border px-1.5 py-1 text-[10.5px] leading-tight transition-colors cursor-pointer ${
+                      interview
+                        ? 'border-navyDeep/30 bg-navyDeep text-cream hover:opacity-85'
+                        : 'border-sage/40 bg-sageSoft text-sage hover:opacity-85'
+                    }`}
+                    title={`${RECRUITMENT_EVENT_KIND_LABELS[ev.kind] || ev.kind}${ev.host ? ` · ${ev.host}` : ''}\n${formatTimeRange(ev)}`}
+                  >
+                    <div className="font-semibold truncate">{RECRUITMENT_EVENT_KIND_LABELS[ev.kind] || ev.title}</div>
+                    <div className={interview ? 'text-cream/70' : 'text-sage/80'}>{formatTimeRange(ev)}</div>
+                    {ev.host && <div className={`truncate ${interview ? 'text-cream/60' : 'text-sage/70'}`}>{ev.host}</div>}
+                  </button>
+                )
+              }}
+            />
+            {scheduleEvents.length === 0 && (
+              <div className="mt-4 text-[12.5px] text-muted text-center">
+                No published events right now — check back as interview and academy dates are announced.
+              </div>
+            )}
+          </section>
+        )}
+
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <section id="applications" className="lg:col-span-2 card !rounded-md p-6">
             <div className="flex items-center justify-between mb-5">
@@ -348,6 +412,12 @@ export default function Recruitment() {
       </main>
 
       <ApplicationAnswersModal app={viewing} onClose={() => setViewing(null)} />
+      <EventDetailModal
+        event={viewingEvent}
+        attending={viewingEvent?.attending}
+        onToggleAttend={toggleAttend}
+        onClose={() => setViewingEventId(null)}
+      />
     </div>
   )
 }

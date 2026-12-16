@@ -127,13 +127,22 @@ export function applicantUpdateNotice(data: ApplicantDashboard): string | null {
   const latest = history[history.length - 1] || null
   const signature = JSON.stringify({
     apps: apps.map((a) => [a.id, a.status, a.decided_at, a.interview_scheduled_at, a.interview_completed_at]),
+    events: (data.events || []).map((e) => [e.id, e.starts_at, e.ends_at]),
     latest: latest ? [latest.status, latest.created_at] : null,
+    latestAt: latest?.created_at || null,
   })
   try {
     const prev = window.localStorage.getItem(lastSeenKey(uid))
     window.localStorage.setItem(lastSeenKey(uid), signature)
-    if (prev && prev !== signature && latest) {
-      return `Your application status was updated — ${latest.label}.${latest.note ? ` ${latest.note}` : ''}`
+    if (prev && prev !== signature) {
+      // A change with no new history event means the interview/academy
+      // schedule itself was updated.
+      let prevLatestAt: string | null = null
+      try { prevLatestAt = JSON.parse(prev)?.latestAt ?? null } catch { /* ignore */ }
+      if (latest && latest.created_at !== prevLatestAt) {
+        return `Your application status was updated — ${latest.label}.${latest.note ? ` ${latest.note}` : ''}`
+      }
+      return 'Your interview & academy schedule was updated — check the calendar below.'
     }
   } catch { /* storage unavailable */ }
   return null

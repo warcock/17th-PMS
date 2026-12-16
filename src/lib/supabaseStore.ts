@@ -536,27 +536,43 @@ export const supabaseStore = {
   async persist(after: Database, before: Database) {
     if (isDevelopmentMode) return
 
-    await diffWrite('personnel', before.personnel, after.personnel, pRow)
-    // Private rows are RLS-gated per record · a denied write must not fail the
-    // whole persist, so log and continue.
-    await syncPersonnelPrivate(before.personnel, after.personnel)
-      .catch((e) => console.error('personnel_private sync failed (RLS?)', e))
-    await syncSubdivisions(before.subdivisions, after.subdivisions)
-    await diffWrite('career_events', before.careerEvents, after.careerEvents, ceRow)
-    await diffWrite('disciplinary_records', before.disciplinaryRecords, after.disciplinaryRecords, dRow)
-    await diffWrite('personnel_documents', before.documents, after.documents, docRow)
-    await diffWrite('training_records', before.trainingRecords, after.trainingRecords, trRow)
-    await diffWrite('cadet_records', before.cadetRecords, after.cadetRecords, crRow)
-    await diffWrite('personnel_action_requests', before.pars, after.pars, parRow)
-    await syncParChildren(before.pars, after.pars)
-    await diffWrite('vacant_positions', before.vacantPositions, after.vacantPositions, vacRow)
-    // audit is best-effort · a denied write must not fail the whole persist
-    await diffWrite('audit_logs', before.audit.slice(0, 2000), after.audit.slice(0, 2000), audRow)
-      .catch((e) => console.error('audit_logs sync failed (RLS?)', e))
+    // Writes run concurrently, but FK order is preserved in two tiers:
+    // tier 1 is tables nothing else references; tier 2 waits for `personnel`
+    // (and chains par children after their parent PARs) so child rows never
+    // upsert ahead of the rows they point at.
+    const personnelWrite = diffWrite('personnel', before.personnel, after.personnel, pRow)
 
-    const { error } = await supabase
-      .from('system_settings')
-      .upsert({ key: 'app', value: { ...after.settings, seq: after.seq } })
-    if (error) throw error
+    const independent = [
+      // audit is best-effort · a denied write must not fail the whole persist
+      diffWrite('audit_logs', before.audit.slice(0, 2000), after.audit.slice(0, 2000), audRow)
+        .catch((e) => console.error('audit_logs sync failed (RLS?)', e)),
+      supabase
+        .from('system_settings')
+        .upsert({ key: 'app', value: { ...after.settings, seq: after.seq } })
+        .then(({ error }) => {
+          if (error) throw error
+        }),
+    ]
+
+    const personnelChildren = personnelWrite.then(() =>
+      Promise.all([
+        // personnel_private.personnel_id is an FK into personnel. Private rows
+        // are RLS-gated per record, so a denied write must not fail the whole
+        // persist — log and continue.
+        syncPersonnelPrivate(before.personnel, after.personnel)
+          .catch((e) => console.error('personnel_private sync failed (RLS?)', e)),
+        syncSubdivisions(before.subdivisions, after.subdivisions),
+        diffWrite('career_events', before.careerEvents, after.careerEvents, ceRow),
+        diffWrite('disciplinary_records', before.disciplinaryRecords, after.disciplinaryRecords, dRow),
+        diffWrite('personnel_documents', before.documents, after.documents, docRow),
+        diffWrite('training_records', before.trainingRecords, after.trainingRecords, trRow),
+        diffWrite('cadet_records', before.cadetRecords, after.cadetRecords, crRow),
+        diffWrite('personnel_action_requests', before.pars, after.pars, parRow)
+          .then(() => syncParChildren(before.pars, after.pars)),
+        diffWrite('vacant_positions', before.vacantPositions, after.vacantPositions, vacRow),
+      ])
+    )
+
+    await Promise.all([...independent, personnelChildren])
   },
 }

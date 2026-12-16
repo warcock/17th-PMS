@@ -74,6 +74,12 @@
 - `supabase_v2_hours.sql` — `trooper_hours` table (personnel, ISO `week_start` Monday, hours + minutes, note, `logged_by`). RLS: read = `personnel.view`, insert = `personnel.edit`; immutable log (no update/delete). Powers the Dashboard "Top troopers" leaderboard — shared across supervisors, cumulative per ISO week.
 - `supabase_v2_par_access.sql` — `par.submit` granted to `viewer` (all ranks can request PARs); PAR RLS moved to the permission matrix; cadet-subject PARs restricted to transfer/resignation/other.
 
+## Recruitment calendar
+
+- `supabase_v2_recruitment_calendar.sql` — `recruitment_events` (interview/academy, host, optional linked application, published flag) + `recruitment_event_attendees` (RSVP, keyed `staff:<uid>` / `app:<discord id>`); new `recruitment_events.view`/`manage` permissions; `applicant_dashboard()` extended with `events` (host, attendees, attending) gated on an approved application; `applicant_event_rsvp()` RPC for applicant RSVPs. Apply after `supabase_v2_discord_recruitment.sql`.
+- `src/components/WeekCalendar.tsx` — shared Mon–Sun week grid (multi-day events, prev/next/Today). `src/components/EventDetailModal.tsx` — event details + attendee list + Attend toggle.
+- `RecruitmentCalendar` page (`/recruitment-calendar`, `recruitment_events.view`) — staff manage events and RSVP. Applicant `/recruitment` dashboard shows the same week calendar once their application is approved.
+
 ## Verified
 
 - `npm run build` (tsc + vite) clean.

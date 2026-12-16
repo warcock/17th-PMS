@@ -240,7 +240,7 @@ export default function FuseButton({
         type={type}
         className="fuse-button__face fuse-button__idle"
         disabled={disabled}
-        {...({ inert: phase !== 'idle' } as any)}
+        {...({ inert: phase !== 'idle' ? '' : undefined } as any)}
         onClick={arm}
       >
         <span className="fuse-button__icon" aria-hidden="true">
@@ -254,7 +254,7 @@ export default function FuseButton({
         className="fuse-button__face fuse-button__undo"
         aria-describedby={statusId}
         aria-keyshortcuts="Escape"
-        {...({ inert: phase !== 'armed' } as any)}
+        {...({ inert: phase !== 'armed' ? '' : undefined } as any)}
         onClick={undo}
       >
         <span className="fuse-button__icon fuse-button__icon--undo" aria-hidden="true">
@@ -263,7 +263,7 @@ export default function FuseButton({
         {undoLabel}
         {fuse !== 'outline' ? line : null}
       </button>
-      <span className="fuse-button__face fuse-button__settled" {...({ inert: phase !== 'settled' } as any)}>
+      <span className="fuse-button__face fuse-button__settled" {...({ inert: phase !== 'settled' ? '' : undefined } as any)}>
         <span className="fuse-button__icon" aria-hidden="true">
           <Check size={preset.icon} strokeWidth={2.2} />
         </span>

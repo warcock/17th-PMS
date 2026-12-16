@@ -38,6 +38,7 @@ export default function ApplicationDossier() {
   const applicantProfiles = useModuleTable<ApplicantProfileRow>('applicant_profiles')
 
   const [decisionModal, setDecisionModal] = useState<'accept_app' | 'deny_app' | 'pass' | 'fail' | null>(null)
+  const [decisionBusy, setDecisionBusy] = useState(false)
   const flash = useToast()
 
   const app = apps.rows.find((a) => a.id === id)
@@ -117,7 +118,9 @@ export default function ApplicationDossier() {
     const traineeId = `trn-${Date.now().toString(36)}`
     // pipeline: passed interviewee becomes a TRAINEE (queue) first ·
     // they convert to cadet once the trainee list marks training completed
-    mutate((d) => {
+    // trainee_queue.personnel_id and applications.cadet_id are FKs into
+    // personnel · the mutate() persist must land before those writes.
+    await mutate((d) => {
       d.personnel.push({
         id: traineeId, kind: 'trainee', callsign: '', fullName: applicantDisplayName(app),
         rank: 'Trainee', position: 'Trainee', joinDate: today, status: 'Active',
@@ -131,19 +134,22 @@ export default function ApplicationDossier() {
         `Passed interview for application ${app.id.slice(0, 8)} · queued for field training.`,
         name, { authority: name })
     }, { actor: name, action: 'application.pass_interview', entity: 'applications', entityId: app.id, summary: `Passed ${applicantDisplayName(app)} interview → trainee list` })
-    await traineeQueue.insert({
-      personnel_id: traineeId, status: 'waiting', added_at: now,
-      timezone: app.timezone || '', availability: '',
-      notes: `Application ${app.id.slice(0, 8)}`,
-      assigned_fto_id: null, started_at: null, completed_at: null,
-      created_by: null, created_at: now, updated_at: now,
-    } as any)
     const passMsg = `Congratulations — you have passed your SASP interview and are now a Probationary Trainee. Your in-city training details will follow. — ${signature}`
-    await apps.update(app.id, {
-      ...stampDecision('trainee', notes.trim() || 'Passed interview · moved to trainee list', name, now),
-      cadet_id: traineeId,
-      applicant_message: passMsg,
-    })
+    // queue row and application stamp are independent — write them together
+    await Promise.all([
+      traineeQueue.insert({
+        personnel_id: traineeId, status: 'waiting', added_at: now,
+        timezone: app.timezone || '', availability: '',
+        notes: `Application ${app.id.slice(0, 8)}`,
+        assigned_fto_id: null, started_at: null, completed_at: null,
+        created_by: null, created_at: now, updated_at: now,
+      } as any),
+      apps.update(app.id, {
+        ...stampDecision('trainee', notes.trim() || 'Passed interview · moved to trainee list', name, now),
+        cadet_id: traineeId,
+        applicant_message: passMsg,
+      }),
+    ])
     setDecisionModal(null)
     flash(`${applicantDisplayName(app)} passed · added to the trainee list.`)
     notifyApplicant(passMsg)
@@ -158,24 +164,26 @@ export default function ApplicationDossier() {
     const iso = now.toISOString()
     const eligibleOn = restrictionEligibleOn(deniedOn)
     const failMsg = `Thank you for interviewing with SASP. Unfortunately you were not selected to move forward at this time. You may submit a new application on or after ${formatDate(eligibleOn)}. — ${signature}`
-    // 1. mark application blacklisted
-    await apps.update(app.id, {
-      ...stampDecision('blacklisted', reason, name, iso),
-      applicant_message: failMsg,
-    })
-    // 2. create the 14-day reapplication restriction (the blacklist)
-    await restrictions.insert({
-      application_id: app.id,
-      applicant_name: applicantDisplayName(app),
-      discord_id: app.discord_id,
-      denied_on: deniedOn,
-      reason,
-      issued_by: name,
-      eligible_on: eligibleOn,
-      active: true,
-      notes: '',
-      created_at: iso,
-    })
+    // 1. mark application blacklisted + 2. create the 14-day reapplication
+    // restriction (the blacklist) — independent writes, run together
+    await Promise.all([
+      apps.update(app.id, {
+        ...stampDecision('blacklisted', reason, name, iso),
+        applicant_message: failMsg,
+      }),
+      restrictions.insert({
+        application_id: app.id,
+        applicant_name: applicantDisplayName(app),
+        discord_id: app.discord_id,
+        denied_on: deniedOn,
+        reason,
+        issued_by: name,
+        eligible_on: eligibleOn,
+        active: true,
+        notes: '',
+        created_at: iso,
+      }),
+    ])
     setDecisionModal(null)
     flash(`Interview failed · ${RESTRICTION_DAYS}-day reapplication blacklist recorded.`)
     notifyApplicant(failMsg)
@@ -246,7 +254,7 @@ export default function ApplicationDossier() {
                 </>
               )}
               {app.status === 'accepted' && (
-                <button className="btn-primary btn-sm" onClick={() => void saveStatus('interviewee')}><UserCheck size={13} /> Begin interview</button>
+                <button className="btn-primary btn-sm" onClick={() => void saveStatus('interviewee').catch((e) => flash(e?.message || 'Status update failed.'))}><UserCheck size={13} /> Begin interview</button>
               )}
               {app.status === 'interviewee' && (
                 <>
@@ -394,12 +402,20 @@ export default function ApplicationDossier() {
         applicant={applicantDisplayName(app)}
         signature={signature}
         suggested={suggestDenialReasons(app)}
-        onClose={() => setDecisionModal(null)}
+        onClose={() => { if (!decisionBusy) setDecisionModal(null) }}
+        busy={decisionBusy}
         onConfirm={(detail, message) => {
-          if (decisionModal === 'accept_app') void acceptApplication(detail, message)
-          else if (decisionModal === 'deny_app') void denyApplication(detail, message)
-          else if (decisionModal === 'pass') void passInterview(detail)
-          else if (decisionModal === 'fail') void failInterview(detail)
+          const action =
+            decisionModal === 'accept_app' ? () => acceptApplication(detail, message)
+            : decisionModal === 'deny_app' ? () => denyApplication(detail, message)
+            : decisionModal === 'pass' ? () => passInterview(detail)
+            : decisionModal === 'fail' ? () => failInterview(detail)
+            : null
+          if (!action) return
+          setDecisionBusy(true)
+          void action()
+            .catch((e) => flash(e?.message || 'Action failed — please try again.'))
+            .finally(() => setDecisionBusy(false))
         }}
       />
 
@@ -542,9 +558,9 @@ const DECISION_COPY: Record<DecisionKind, {
   },
 }
 
-function DecisionModal({ kind, applicant, signature, suggested, onClose, onConfirm }: {
+function DecisionModal({ kind, applicant, signature, suggested, onClose, onConfirm, busy = false }: {
   kind: DecisionKind | null; applicant: string; signature: string; suggested: string[]
-  onClose: () => void; onConfirm: (detail: string, message: string) => void
+  onClose: () => void; onConfirm: (detail: string, message: string) => void; busy?: boolean
 }) {
   const [detail, setDetail] = useState('')
   const [reasons, setReasons] = useState<string[]>([])
@@ -644,7 +660,7 @@ function DecisionModal({ kind, applicant, signature, suggested, onClose, onConfi
         )}
 
         <div className="flex justify-end gap-2">
-          <button className="btn-ghost" onClick={onClose}>Cancel</button>
+          <button className="btn-ghost" onClick={onClose} disabled={busy}>{busy ? 'Working…' : 'Cancel'}</button>
           {copy.fuse ? (
             <FuseButton
               size="sm"
@@ -660,16 +676,16 @@ function DecisionModal({ kind, applicant, signature, suggested, onClose, onConfi
               fuseThickness={2}
               undoWindow={2500}
               commitOn="fuseEnd"
-              disabled={!ready}
+              disabled={busy || !ready}
               onCommit={() => onConfirm(kind === 'deny_app' ? reasonSummary : detail.trim(), message.trim())}
             />
           ) : (
             <button
               className="btn-primary"
-              disabled={!ready}
+              disabled={busy || !ready}
               onClick={() => onConfirm(kind === 'deny_app' ? reasonSummary : detail.trim(), message.trim())}
             >
-              {copy.confirmLabel}
+              {busy ? 'Working…' : copy.confirmLabel}
             </button>
           )}
         </div>

@@ -4,11 +4,13 @@ import { useDatabase } from '../lib/store'
 import { useAuth } from '../contexts/AuthContext'
 import { useModuleTable } from '../lib/moduleDb'
 import { PageHeader, StatusChip, Field, Modal, EmptyState, GlideSelect, SearchInput } from '../components/ui'
+import RubberSegment from '../components/RubberSegment'
+import { RS_FILTER_THEME } from './Pars'
 import SopBody from '../components/SopBody'
 import { personById, formatDate } from '../lib/seed'
 import { updateSubdivision, addMember, removeMember, appointLeader, removeLeader } from '../lib/actions'
 import { can, Subdivision } from '../types'
-import { Crown, Users, Pencil, Building2, UserCheck, ChevronDown, ChevronRight, BookOpen, UserPlus, ShieldPlus } from 'lucide-react'
+import { Crown, Users, Pencil, ChevronDown, ChevronRight, BookOpen, UserPlus, ShieldPlus, Shield, Calendar, X, AlertTriangle } from 'lucide-react'
 
 interface SopSectionRow {
   id: string
@@ -21,7 +23,60 @@ interface SopSectionRow {
   subdivision_id?: string | null
 }
 
-const LEADER_TITLES = ['Commander', 'Deputy Commander', 'Chief', 'Deputy Chief', 'Supervisor', 'Lead']
+const LEADER_TITLES = ['Supervisor', 'Lead']
+
+// ─── Visual helpers ──────────────────────────────────────────────────────────
+// Every unit gets a stable tone from the theme palette, so cards are easy to
+// tell apart at a glance and still follow light/dark mode.
+
+const TONES = [
+  { soft: 'bg-accentSoft', text: 'text-accent', bar: 'bg-accent' },
+  { soft: 'bg-sageSoft', text: 'text-sage', bar: 'bg-sage' },
+  { soft: 'bg-amberSoft', text: 'text-amber', bar: 'bg-amber' },
+  { soft: 'bg-sand', text: 'text-slateblue', bar: 'bg-slateblue' },
+]
+const QUIET_TONE = { soft: 'bg-sand', text: 'text-muted', bar: 'bg-line' }
+
+function hash(str: string) {
+  let h = 0
+  for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) >>> 0
+  return h
+}
+
+const toneFor = (key: string) => TONES[hash(key) % TONES.length]
+
+const STOP_WORDS = new Set(['of', 'and', 'the', '&', 'unit', 'team'])
+
+function monogram(name: string) {
+  const words = name.replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+/).filter(Boolean)
+  const meaningful = words.filter((w) => !STOP_WORDS.has(w.toLowerCase()))
+  const pool = meaningful.length ? meaningful : words
+  if (pool.length === 0) return '?'
+  if (pool.length === 1) return pool[0].slice(0, 3).toUpperCase()
+  return pool.slice(0, 3).map((w) => w[0]).join('').toUpperCase()
+}
+
+function initials(fullName: string) {
+  const parts = fullName.split(/\s+/).filter(Boolean)
+  if (parts.length === 0) return '?'
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
+}
+
+function Avatar({ id, name, size = 28 }: { id: string; name: string; size?: number }) {
+  const tone = toneFor(id)
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center justify-center rounded-full font-semibold ${tone.soft} ${tone.text}`}
+      style={{ width: size, height: size, fontSize: Math.round(size * 0.38) }}
+      aria-hidden
+    >
+      {initials(name)}
+    </span>
+  )
+}
+
+const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40'
 
 // ─── Edit modal ──────────────────────────────────────────────────────────────
 
@@ -209,124 +264,218 @@ function SubdivisionCard({ s, canManage, sopSections }: {
   const audit = (action: string, summary: string) => ({ actor: userProfile?.display_name || 'System', action, entity: 'subdivisions', entityId: s.id, summary })
 
   const activeMembers = s.members.filter((m) => !m.endedOn)
-  const activeLeaders = s.leadership.filter((l) => !l.endedOn)
+  const activeLeaders = s.leadership
+    .filter((l) => !l.endedOn)
+    .sort((a, b) => {
+      const ia = LEADER_TITLES.indexOf(a.title)
+      const ib = LEADER_TITLES.indexOf(b.title)
+      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib)
+    })
   const isMember = !!personnelId && activeMembers.some((m) => m.personnelId === personnelId)
   const subSops = sopSections.filter((r) => r.subdivision_id === s.id)
   const eligible = db.personnel.filter((p) => p.status === 'Active' && p.kind === 'officer' && !activeMembers.some((m) => m.personnelId === p.id))
 
+  const tone = s.status === 'Inactive' ? QUIET_TONE : toneFor(s.id || s.name)
+  const shown = activeMembers.slice(0, 6)
+  const overflow = activeMembers.length - shown.length
+
   return (
-    <div className="card overflow-hidden flex flex-col">
-      {/* header */}
-      <div className="px-5 pt-4 pb-3 border-b border-lineSoft/70">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h3 className="font-serif text-[17px] font-semibold">{s.name}</h3>
-              <StatusChip status={s.status} />
-            </div>
-            <div className="text-[11.5px] text-muted mt-1">
-              {s.establishedOn && <>Est. {formatDate(s.establishedOn)}</>}
-              {s.minRank && <> · Min. rank: {s.minRank}</>}
-            </div>
-          </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            {isMember && (
-              <button className="btn-ghost btn-sm" onClick={() => setSopOpen(true)} title="Subdivision SOPs">
-                <BookOpen size={12} /> SOP{subSops.length > 0 ? ` (${subSops.length})` : ''}
-              </button>
-            )}
-            {canManage && (
-              <button className="btn-ghost btn-sm" onClick={() => setEditOpen(true)} title="Edit subdivision"><Pencil size={12} /></button>
-            )}
-          </div>
+    <article className={`card relative overflow-hidden flex flex-col ${s.status === 'Inactive' ? 'opacity-80' : ''}`}>
+      {/* colour spine */}
+      <span className={`absolute inset-y-0 left-0 w-1 ${tone.bar}`} aria-hidden />
+
+      {/* identity */}
+      <div className="flex gap-4 pl-6 pr-4 pt-5 pb-4">
+        <div
+          className={`h-14 w-14 shrink-0 rounded-md flex items-center justify-center font-mono text-[17px] font-semibold tracking-wide ${tone.soft} ${tone.text}`}
+          aria-hidden
+        >
+          {monogram(s.name)}
         </div>
-        {s.description && <p className="text-[12.5px] text-inkSoft mt-2 leading-relaxed">{s.description}</p>}
+        <div className="min-w-0 flex-1">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h3 className="text-[17px] font-semibold leading-tight text-ink">{s.name}</h3>
+              <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-muted">
+                <StatusChip status={s.status} dot />
+                {s.establishedOn && (
+                  <span className="inline-flex items-center gap-1"><Calendar size={11} /> Est. {formatDate(s.establishedOn)}</span>
+                )}
+                {s.minRank && (
+                  <span className="inline-flex items-center gap-1"><Shield size={11} /> {s.minRank} and above</span>
+                )}
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {isMember && (
+                <button className={`btn-ghost btn-sm ${focusRing}`} onClick={() => setSopOpen(true)} title="Subdivision SOPs">
+                  <BookOpen size={12} /> SOP{subSops.length > 0 ? ` (${subSops.length})` : ''}
+                </button>
+              )}
+              {canManage && (
+                <button className={`btn-ghost btn-sm ${focusRing}`} onClick={() => setEditOpen(true)} title="Edit subdivision" aria-label={`Edit ${s.name}`}>
+                  <Pencil size={12} />
+                </button>
+              )}
+            </div>
+          </div>
+          {s.description && <p className="mt-3 max-w-[60ch] text-[13px] leading-relaxed text-inkSoft">{s.description}</p>}
+        </div>
       </div>
 
-      {/* leadership */}
-      <div className="px-5 py-3 border-b border-lineSoft/60 bg-amberSoft/30">
-        <div className="eyebrow mb-2 flex items-center gap-1.5"><Crown size={11} /> Leadership</div>
+      {/* command */}
+      <div className="border-t border-lineSoft pl-6 pr-4 py-3.5">
+        <div className="mb-2 flex items-center justify-between">
+          <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-inkSoft"><Crown size={12} className="text-muted" /> Command</span>
+          {canManage && activeLeaders.length > 0 && (
+            <button className={`inline-flex items-center gap-1 rounded text-[11.5px] font-medium text-accent hover:underline ${focusRing}`} onClick={() => setLeaderOpen(true)}>
+              <ShieldPlus size={11} /> Appoint
+            </button>
+          )}
+        </div>
+
         {activeLeaders.length === 0 ? (
-          <div className="text-[12px] text-muted">No leadership appointed.</div>
+          <div className={`flex items-center justify-between gap-3 rounded-md border border-dashed px-3 py-2.5 ${s.status === 'Active' ? 'border-amber/50 bg-amberSoft/50' : 'border-line bg-ivory/50'}`}>
+            <span className={`inline-flex items-center gap-2 text-[12.5px] ${s.status === 'Active' ? 'text-amber' : 'text-muted'}`}>
+              {s.status === 'Active' && <AlertTriangle size={13} />}
+              No one is leading this unit
+            </span>
+            {canManage && (
+              <button className="btn-primary btn-sm" onClick={() => setLeaderOpen(true)}><ShieldPlus size={12} /> Appoint leader</button>
+            )}
+          </div>
         ) : (
-          <div className="flex flex-wrap gap-2">
+          <ul className="space-y-1.5">
             {activeLeaders.map((l) => {
               const p = personById(db, l.personnelId)
               return (
-                <span key={l.title} className="chip bg-surface border border-line text-ink">
-                  {l.title}: {p ? `${p.fullName} (#${p.callsign})` : '·'}
+                <li key={`${l.title}-${l.personnelId}`} className="flex items-center gap-3 rounded-md bg-ivory/60 px-2.5 py-2">
+                  <Avatar id={l.personnelId} name={p?.fullName ?? '?'} size={30} />
+                  <div className="min-w-0 flex-1 leading-tight">
+                    <div className="truncate text-[13px] font-semibold text-ink">
+                      {p ? <Link to={`/personnel/${p.id}`} className="hover:underline">{p.fullName}</Link> : 'Unknown officer'}
+                    </div>
+                    <div className="text-[11.5px] text-muted">{l.title}</div>
+                  </div>
+                  {p && <span className="font-mono text-[11px] text-muted">#{p.callsign}</span>}
                   {canManage && (
-                    <button className="ml-1 text-muted hover:text-brick" onClick={() => mutate((d) => removeLeader(d, s.id, l.personnelId, l.title), audit('subdivision.leader.remove', `Removed ${l.title} from ${s.name}`))}>×</button>
+                    <button
+                      className={`rounded p-1 text-muted hover:text-brick ${focusRing}`}
+                      title={`Remove ${l.title}`}
+                      aria-label={`Remove ${l.title}`}
+                      onClick={() => mutate((d) => removeLeader(d, s.id, l.personnelId, l.title), audit('subdivision.leader.remove', `Removed ${l.title} from ${s.name}`))}
+                    >
+                      <X size={13} />
+                    </button>
                   )}
-                </span>
+                </li>
               )
             })}
-          </div>
-        )}
-        {canManage && (
-          <button className="text-[11.5px] text-accent font-medium mt-2 hover:underline inline-flex items-center gap-1" onClick={() => setLeaderOpen(true)}>
-            <ShieldPlus size={11} /> Appoint leader
-          </button>
+          </ul>
         )}
       </div>
 
-      {/* members — collapsed until expanded */}
-      <div className="px-5 py-3 flex-1">
-        <button
-          className="w-full flex items-center justify-between mb-1 group"
-          onClick={() => setMembersExpanded((v) => !v)}
-        >
-          <span className="eyebrow flex items-center gap-1.5"><Users size={11} /> Members ({activeMembers.length})</span>
-          <span className="text-[11px] text-muted inline-flex items-center gap-1">
-            {membersExpanded ? 'Hide' : 'Show'}
-            {membersExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-          </span>
-        </button>
-        {membersExpanded && (
-          <>
+      {/* roster */}
+      <div className="border-t border-lineSoft pl-6 pr-4 py-3.5 flex-1">
+        {activeMembers.length === 0 ? (
+          <div className="flex items-center justify-between gap-3">
+            <span className="inline-flex items-center gap-1.5 text-[12.5px] text-muted"><Users size={12} /> No active members yet</span>
             {canManage && (
-              <button className="text-[11.5px] text-accent font-medium mb-2.5 hover:underline inline-flex items-center gap-1" onClick={() => setMemberOpen(true)}>
-                <UserPlus size={11} /> Add member
-              </button>
+              <button className="btn-ghost btn-sm" onClick={() => setMemberOpen(true)}><UserPlus size={12} /> Add member</button>
             )}
-            {activeMembers.length === 0 ? (
-              <div className="text-[12px] text-muted py-1">No active members.</div>
-            ) : (
-              <div className="flex flex-wrap gap-1.5">
+          </div>
+        ) : (
+          <>
+            <div className="flex items-center justify-between gap-3">
+              <button
+                className={`group flex min-w-0 flex-1 items-center gap-3 rounded text-left ${focusRing}`}
+                onClick={() => setMembersExpanded((v) => !v)}
+                aria-expanded={membersExpanded}
+              >
+                <span className="flex -space-x-2">
+                  {shown.map((m) => {
+                    const p = personById(db, m.personnelId)
+                    return (
+                      <span key={m.personnelId} className="rounded-full ring-2 ring-surface">
+                        <Avatar id={m.personnelId} name={p?.fullName ?? '?'} size={28} />
+                      </span>
+                    )
+                  })}
+                  {overflow > 0 && (
+                    <span className="inline-flex h-7 min-w-7 items-center justify-center rounded-full bg-sand px-1.5 text-[10.5px] font-semibold text-inkSoft ring-2 ring-surface">
+                      +{overflow}
+                    </span>
+                  )}
+                </span>
+                <span className="text-[12.5px] text-inkSoft">
+                  <span className="font-semibold text-ink tabular-nums">{activeMembers.length}</span> {activeMembers.length === 1 ? 'member' : 'members'}
+                </span>
+                <span className="ml-auto inline-flex items-center gap-1 text-[11.5px] text-muted group-hover:text-ink">
+                  {membersExpanded ? 'Hide roster' : 'Show roster'}
+                  {membersExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                </span>
+              </button>
+              {canManage && (
+                <button className={`btn-ghost btn-sm ${focusRing}`} onClick={() => setMemberOpen(true)} title="Add member" aria-label="Add member">
+                  <UserPlus size={12} />
+                </button>
+              )}
+            </div>
+
+            {membersExpanded && (
+              <ul className="mt-3 grid gap-1 sm:grid-cols-2">
                 {activeMembers.map((m) => {
                   const p = personById(db, m.personnelId)
                   return (
-                    <span key={m.personnelId} className="chip bg-ivory border border-line text-inkSoft">
-                      {p ? <Link to={`/personnel/${p.id}`} className="hover:underline">{p.fullName}</Link> : '·'}
-                      <span className="text-muted">· {m.role}</span>
+                    <li key={m.personnelId} className="flex items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-ivory/70">
+                      <Avatar id={m.personnelId} name={p?.fullName ?? '?'} size={24} />
+                      <div className="min-w-0 flex-1 leading-tight">
+                        <div className="truncate text-[12.5px] font-medium text-ink">
+                          {p ? <Link to={`/personnel/${p.id}`} className="hover:underline">{p.fullName}</Link> : 'Unknown officer'}
+                        </div>
+                        <div className="truncate text-[11px] text-muted">{m.role}</div>
+                      </div>
                       {canManage && (
-                        <button className="ml-1 text-muted hover:text-brick" title="End membership" onClick={() => mutate((d) => removeMember(d, s.id, m.personnelId), audit('subdivision.member.remove', `Removed member from ${s.name}`))}>×</button>
+                        <button
+                          className={`rounded p-1 text-muted hover:text-brick ${focusRing}`}
+                          title="End membership"
+                          aria-label={`Remove ${p?.fullName ?? 'member'}`}
+                          onClick={() => mutate((d) => removeMember(d, s.id, m.personnelId), audit('subdivision.member.remove', `Removed member from ${s.name}`))}
+                        >
+                          <X size={13} />
+                        </button>
                       )}
-                    </span>
+                    </li>
                   )
                 })}
-              </div>
+              </ul>
             )}
           </>
         )}
-        {s.notes && <div className="text-[11.5px] text-muted mt-3 pt-3 border-t border-lineSoft/50">{s.notes}</div>}
       </div>
+
+      {s.notes && (
+        <div className="border-t border-lineSoft bg-ivory/60 pl-6 pr-4 py-2.5 text-[11.5px] leading-relaxed text-muted">{s.notes}</div>
+      )}
 
       {/* modals */}
       {editOpen && <EditModal s={s} onClose={() => setEditOpen(false)} />}
       {memberOpen && <MemberModal s={s} eligible={eligible} onClose={() => setMemberOpen(false)} />}
       {leaderOpen && <LeaderModal s={s} onClose={() => setLeaderOpen(false)} />}
       {sopOpen && <SopModal s={s} sections={subSops} onClose={() => setSopOpen(false)} />}
-    </div>
+    </article>
   )
 }
 
 // ─── Page ────────────────────────────────────────────────────────────────────
 
+type Filter = 'all' | 'Active' | 'Forming' | 'Inactive' | 'vacant'
+
 export default function Subdivisions() {
   const { db } = useDatabase()
   const { role } = useAuth()
   const [q, setQ] = useState('')
+  const [filter, setFilter] = useState<Filter>('all')
   const sopTable = useModuleTable<SopSectionRow>('sop_sections')
 
   const canManage = can(role, 'subdivisions.manage')
@@ -340,24 +489,43 @@ export default function Subdivisions() {
     })
   }, [db])
 
+  const isVacant = (s: Subdivision) => s.status === 'Active' && !s.leadership.some((l) => !l.endedOn)
+
+  const counts = useMemo(() => ({
+    all: sorted.length,
+    Active: sorted.filter((s) => s.status === 'Active').length,
+    Forming: sorted.filter((s) => s.status === 'Forming').length,
+    Inactive: sorted.filter((s) => s.status === 'Inactive').length,
+    vacant: sorted.filter(isVacant).length,
+  }), [sorted])
+
+  const totalMembers = useMemo(
+    () => sorted.reduce((n, s) => n + s.members.filter((m) => !m.endedOn).length, 0),
+    [sorted]
+  )
+
   const filtered = useMemo(() => {
     const s = q.trim().toLowerCase()
-    if (!s) return sorted
-    return sorted.filter((sub) =>
-      sub.name.toLowerCase().includes(s) ||
-      (sub.description || '').toLowerCase().includes(s) ||
-      sub.members.some((m) => !m.endedOn && personById(db!, m.personnelId)?.fullName.toLowerCase().includes(s))
-    )
-  }, [sorted, q, db])
-
-  const stats = useMemo(() => {
-    const active = sorted.filter((s) => s.status === 'Active').length
-    const members = sorted.reduce((n, s) => n + s.members.filter((m) => !m.endedOn).length, 0)
-    const vacant = sorted.filter((s) => s.status === 'Active' && !s.leadership.some((l) => !l.endedOn)).length
-    return { total: sorted.length, active, members, vacant }
-  }, [sorted])
+    return sorted.filter((sub) => {
+      if (filter === 'vacant' ? !isVacant(sub) : filter !== 'all' && sub.status !== filter) return false
+      if (!s) return true
+      return (
+        sub.name.toLowerCase().includes(s) ||
+        (sub.description || '').toLowerCase().includes(s) ||
+        sub.members.some((m) => !m.endedOn && personById(db!, m.personnelId)?.fullName.toLowerCase().includes(s))
+      )
+    })
+  }, [sorted, q, filter, db])
 
   if (!db) return null
+
+  const FILTERS: { key: Filter; label: string }[] = [
+    { key: 'all', label: 'All' },
+    { key: 'Active', label: 'Active' },
+    { key: 'Forming', label: 'Forming' },
+    { key: 'Inactive', label: 'Inactive' },
+    { key: 'vacant', label: 'Needs leader' },
+  ]
 
   return (
     <div>
@@ -367,21 +535,64 @@ export default function Subdivisions() {
         sub="Operational units with membership, leadership, and unit SOPs tracked as independent records."
       />
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-        <div className="card p-4"><div className="text-[11px] uppercase tracking-micro text-muted flex items-center gap-1.5"><Building2 size={12} /> Total</div><div className="font-serif text-[24px] font-semibold text-ink mt-1">{stats.total}</div></div>
-        <div className="card p-4"><div className="text-[11px] uppercase tracking-micro text-muted flex items-center gap-1.5"><UserCheck size={12} /> Active units</div><div className="font-serif text-[24px] font-semibold text-ink mt-1">{stats.active}</div></div>
-        <div className="card p-4"><div className="text-[11px] uppercase tracking-micro text-muted flex items-center gap-1.5"><Users size={12} /> Assigned members</div><div className="font-serif text-[24px] font-semibold text-ink mt-1">{stats.members}</div></div>
-        <div className="card p-4"><div className="text-[11px] uppercase tracking-micro text-muted flex items-center gap-1.5"><Crown size={12} /> No leadership</div><div className="font-serif text-[24px] font-semibold text-ink mt-1">{stats.vacant}</div></div>
+      {/* summary band */}
+      <div className="mb-6 grid grid-cols-2 overflow-hidden rounded-md bg-navyDeep text-cream lg:grid-cols-4">
+        {[
+          { label: 'Units', value: counts.all },
+          { label: 'Running now', value: counts.Active },
+          { label: 'Assigned officers', value: totalMembers },
+        ].map((x) => (
+          <div key={x.label} className="px-5 py-4 border-r border-b border-cream/10 lg:border-b-0">
+            <div className="text-[30px] font-semibold leading-none tabular-nums">{x.value}</div>
+            <div className="mt-1.5 text-[12px] text-cream/65">{x.label}</div>
+          </div>
+        ))}
+        <button
+          className={`px-5 py-4 text-left border-b border-cream/10 lg:border-b-0 transition-colors ${counts.vacant > 0 ? 'hover:bg-cream/5 cursor-pointer' : 'cursor-default'} ${focusRing}`}
+          onClick={() => counts.vacant > 0 && setFilter(filter === 'vacant' ? 'all' : 'vacant')}
+          disabled={counts.vacant === 0}
+        >
+          <div className={`flex items-center gap-2 text-[30px] font-semibold leading-none tabular-nums ${counts.vacant > 0 ? 'text-amber' : ''}`}>
+            {counts.vacant}
+            {counts.vacant > 0 && <AlertTriangle size={16} />}
+          </div>
+          <div className="mt-1.5 text-[12px] text-cream/65">
+            {counts.vacant === 0 ? 'Every active unit has a leader' : 'Active units without a leader'}
+          </div>
+        </button>
       </div>
 
-      <div className="sticky top-12 z-20 -mx-4 px-4 py-3 mb-5 bg-paper border-b border-lineSoft sm:-mx-6 sm:px-6">
-        <SearchInput value={q} onChange={setQ} placeholder="Search subdivisions or members…" className="w-full sm:w-80" />
+      {/* filters · sticky under the top bar, same pattern as other queues */}
+      <div className="sticky top-12 z-20 -mx-4 px-4 py-3 mb-5 bg-paper border-b border-lineSoft flex flex-wrap items-center gap-3 sm:-mx-6 sm:px-6">
+        <SearchInput value={q} onChange={setQ} placeholder="Search units or members…" className="w-full sm:w-72" />
+        <div className="overflow-x-auto max-w-full">
+          <RubberSegment
+            items={FILTERS.map((f) => ({
+              value: f.key,
+              label: (
+                <span className="inline-flex items-center gap-1.5">
+                  {f.label}
+                  <span className="tabular-nums opacity-60">{counts[f.key]}</span>
+                </span>
+              ),
+            }))}
+            value={filter}
+            onChange={(v) => setFilter(v as Filter)}
+            equalSlots={false}
+            aria-label="Filter subdivisions"
+            {...RS_FILTER_THEME}
+          />
+        </div>
       </div>
 
       {filtered.length === 0 ? (
-        <EmptyState title={q ? 'No matches' : 'No subdivisions'} sub={q ? 'Try a different search.' : 'Subdivisions will appear here once they are established.'} />
+        <EmptyState
+          title={q || filter !== 'all' ? 'No matching units' : 'No subdivisions yet'}
+          sub={q || filter !== 'all' ? 'Clear the search or pick a different filter.' : 'Subdivisions will appear here once they are established.'}
+          action={(q || filter !== 'all') ? <button className="btn-ghost" onClick={() => { setQ(''); setFilter('all') }}>Clear filters</button> : undefined}
+        />
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
+        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2 2xl:grid-cols-3">
           {filtered.map((s) => <SubdivisionCard key={s.id} s={s} canManage={canManage} sopSections={sopTable.rows} />)}
         </div>
       )}

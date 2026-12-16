@@ -13,8 +13,11 @@ interface StoreContextValue {
   /** Last persistence failure, if any · null when saves are healthy. */
   persistError: string | null
   clearPersistError: () => void
-  /** Apply a mutation to the database; persists and triggers re-render. */
-  mutate: (fn: (draft: Database) => void, audit?: { actor: string; action: string; entity: string; entityId?: string | null; summary?: string }) => void
+  /** Apply a mutation to the database; persists and triggers re-render.
+   *  Returns the persistence promise in Supabase mode so callers that write
+   *  FK-dependent rows elsewhere (e.g. applications.cadet_id → personnel) can
+   *  await the parent rows landing first. Resolves immediately in demo mode. */
+  mutate: (fn: (draft: Database) => void, audit?: { actor: string; action: string; entity: string; entityId?: string | null; summary?: string }) => Promise<void> | undefined
   reset: () => void
 }
 
@@ -128,13 +131,13 @@ export function DatabaseProvider({ children }: { children: React.ReactNode }) {
       setDb(draft)
       if (isDevelopmentMode) {
         saveLocal(draft)
-      } else {
-        setPersistError(null)
-        supabaseStore.persist(draft, prev).catch((e) => {
-          console.error('Supabase persist failed', e)
-          setPersistError(e?.message || 'Save failed · check your connection and permissions.')
-        })
+        return undefined
       }
+      setPersistError(null)
+      return supabaseStore.persist(draft, prev).catch((e) => {
+        console.error('Supabase persist failed', e)
+        setPersistError(e?.message || 'Save failed · check your connection and permissions.')
+      })
     },
     []
   )

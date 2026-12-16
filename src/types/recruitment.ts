@@ -311,6 +311,52 @@ export function restrictionDaysRemaining(r: ApplicantRestrictionRow, now: Date =
   return Math.max(0, Math.ceil(ms / 86400000))
 }
 
+// ─── Recruitment calendar (interviews & academy) ─────────────────────────────
+
+export type RecruitmentEventKind = 'interview' | 'academy'
+
+export const RECRUITMENT_EVENT_KIND_LABELS: Record<RecruitmentEventKind, string> = {
+  interview: 'Interview',
+  academy: 'Academy',
+}
+
+export interface RecruitmentEventRow {
+  id: string
+  kind: RecruitmentEventKind
+  title: string
+  host: string
+  description: string
+  location: string
+  starts_at: string
+  ends_at: string | null
+  application_id: string | null
+  published: boolean
+  created_by: string
+  created_at: string
+  updated_at: string
+}
+
+export interface RecruitmentEventAttendeeRow {
+  id: string
+  event_id: string
+  attendee_key: string
+  display_name: string
+  created_at: string
+}
+
+export interface ApplicantDashboardEvent {
+  id: string
+  kind: RecruitmentEventKind
+  title: string
+  host: string
+  description: string
+  location: string
+  starts_at: string
+  ends_at: string | null
+  attendees: string[]
+  attending: boolean
+}
+
 // ─── Applicant portal (Discord-authenticated) ────────────────────────────────
 
 export type ApplicantPublicStatus =
@@ -389,5 +435,6 @@ export interface ApplicantDashboard {
   applications?: ApplicantDashboardApplication[]
   history?: ApplicantDashboardHistoryEvent[]
   restrictions?: ApplicantDashboardRestriction[]
+  events?: ApplicantDashboardEvent[]
   eligibility?: ApplicantEligibility
 }

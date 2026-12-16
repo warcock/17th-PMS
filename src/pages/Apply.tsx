@@ -510,8 +510,15 @@ export default function Apply() {
                   successColor="#8cd8b6"
                   width={196}
                   height={46}
+                  resetDelay={2600}
                   onSend={sendApplication}
-                  onSuccess={() => { if (resultRef.current) setSubmitted(resultRef.current) }}
+                  // let the "Application sent" state finish its animation
+                  // before swapping to the confirmation screen
+                  onSuccess={() => {
+                    const ref = resultRef.current
+                    if (!ref) return
+                    window.setTimeout(() => setSubmitted(ref), 2000)
+                  }}
                 />
               </div>
             </form>

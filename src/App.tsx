@@ -27,6 +27,7 @@ import PracticeTests from './pages/PracticeTests'
 import Applications from './pages/Applications'
 import ApplicationDossier from './pages/ApplicationDossier'
 import Trainees from './pages/Trainees'
+import RecruitmentCalendar from './pages/RecruitmentCalendar'
 import Blacklist from './pages/Blacklist'
 import FtoReports from './pages/FtoReports'
 import FtoChecklists from './pages/FtoChecklists'
@@ -241,6 +242,7 @@ function App() {
               <Route path="applications" element={<ApplicationsEntry />} />
               <Route path="applications/:id" element={<ApplicationDossierEntry />} />
               <Route path="trainees" element={<RequirePerm perm="trainees.view"><Trainees /></RequirePerm>} />
+              <Route path="recruitment-calendar" element={<RequirePerm perm="recruitment_events.view"><RecruitmentCalendar /></RequirePerm>} />
               <Route path="blacklist" element={<RequirePerm perm="blacklist.view"><Blacklist /></RequirePerm>} />
 
               {/* Training */}

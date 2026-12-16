@@ -13,7 +13,7 @@ import {
   ShieldCheck, FolderOpen, FileSignature, GraduationCap, Network,
   Scale, History, ScrollText, Settings, LogOut, Landmark,
   ClipboardList, Users, Ban, ClipboardCheck, ListChecks, FileText,
-  BookOpen, Link2, Archive, KeyRound,
+  BookOpen, Link2, Archive, KeyRound, CalendarDays,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
@@ -43,6 +43,7 @@ const navigation: NavGroup[] = [
     items: [
       { name: 'Applications', href: '/applications', icon: ClipboardList, perm: 'applications.view' },
       { name: 'Trainee List', href: '/trainees', icon: Users, perm: 'trainees.view' },
+      { name: 'Recruitment Calendar', href: '/recruitment-calendar', icon: CalendarDays, perm: 'recruitment_events.view' },
       { name: 'Blacklist', href: '/blacklist', icon: Ban, perm: 'blacklist.view' },
     ],
   },

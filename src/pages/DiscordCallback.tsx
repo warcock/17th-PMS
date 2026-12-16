@@ -28,13 +28,13 @@ async function destinationFor(next: string | undefined): Promise<string> {
   if (target !== LANDING_DISCORD_RETURN) return target
   const { data: auth } = await supabase.auth.getSession()
   const userId = auth.session?.user?.id
-  if (!userId) return '/applications'
+  if (!userId) return '/recruitment'
   const { data, error } = await supabase
     .from('user_profiles')
     .select('user_id')
     .eq('user_id', userId)
     .maybeSingle()
-  if (error || !data) return '/applications'
+  if (error || !data) return '/recruitment'
   return '/app'
 }
 
