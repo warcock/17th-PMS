@@ -90,7 +90,7 @@ export default function Recruitment() {
 
   if (!user) {
     return (
-      <div className="min-h-screen bg-navyDeep text-cream grain">
+      <div className="min-h-screen text-cream grain">
         <div className="fixed inset-0 -z-10">
           <img src="/login-bg.webp" alt="" className="w-full h-full object-cover" />
           <div className="absolute inset-0 bg-navyDeep/70" />
@@ -125,7 +125,7 @@ export default function Recruitment() {
 
   if (error && !data) {
     return (
-      <div className="min-h-screen bg-ivory text-ink grain">
+      <div className="min-h-screen text-ink grain">
         <div className="fixed inset-0 -z-10">
           <img src="/login-bg.webp" alt="" className="w-full h-full object-cover" />
           <div className="absolute inset-0 bg-ivory/70" />
@@ -155,7 +155,7 @@ export default function Recruitment() {
   const isMember = profile.membership_status === 'member'
 
   return (
-    <div className="min-h-screen bg-ivory text-ink grain">
+    <div className="min-h-screen text-ink grain">
       {/* backdrop · same precinct photo as the login/application pages */}
       <div className="fixed inset-0 -z-10">
         <img src="/login-bg.webp" alt="" className="w-full h-full object-cover" />
