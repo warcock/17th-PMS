@@ -10,7 +10,7 @@ import {
   HrNoteRow, HrNoteRevisionRow, AccessGrantRow,
 } from '../types/records'
 import { Personnel, PersonnelActionRequest, PAR_TYPE_LABELS } from '../types'
-import { formatDate, todayISO } from '../lib/seed'
+import { formatDate } from '../lib/seed'
 import { Field, Modal, EmptyState, StatusChip, GlideSelect } from './ui'
 import { Award, Star, Lock, Plus, Pencil, History as HistoryIcon, UserPlus, Trash2 } from 'lucide-react'
 
@@ -309,57 +309,21 @@ function PerfModal({ open, initial, personnelId, pars, onClose, onSave }: {
 // ─── LOA history ─────────────────────────────────────────────────────────────
 
 export function LoaSection({ p }: { p: Personnel }) {
-  const { can } = usePermissions()
-  const { userProfile } = useAuth()
-  const { mutate } = useDatabase()
   const loa = useModuleTable<LoaHistoryRow>('personnel_loa_history')
-  const [filing, setFiling] = useState(false)
-  const [f, setF] = useState({ reason: '', startDate: todayISO(), expectedReturn: '', notes: '' })
-  const [saving, setSaving] = useState(false)
   const rows = loa.rows.filter((l) => l.personnel_id === p.id)
     .sort((a, b) => (b.request_date || '').localeCompare(a.request_date || ''))
 
   // an LOA is "on file" while approved/active with no actual return date
   const activeLoa = rows.find((l) =>
     (l.status === 'active' || l.status === 'approved') && !l.actual_return)
-  const canFile = can('par.review') && !activeLoa
-
-  const fileLoa = async () => {
-    if (!f.reason.trim() || saving) return
-    setSaving(true)
-    try {
-      const now = nowISO()
-      await loa.insert({
-        personnel_id: p.id, par_id: null, request_date: todayISO(),
-        start_date: f.startDate || null, expected_return: f.expectedReturn || null,
-        actual_return: null, reason: f.reason.trim(),
-        approved_by: userProfile?.display_name || '', status: 'active',
-        notes: f.notes.trim(), created_at: now, updated_at: now,
-      })
-      // sync personnel status so dashboards / leave lists pick it up
-      mutate((d) => {
-        const target = d.personnel.find((x) => x.id === p.id)
-        if (target) { target.status = 'LOA'; target.updatedAt = now }
-      }, { actor: userProfile?.display_name || 'System', action: 'loa.file', entity: 'personnel_loa_history', entityId: p.id, summary: `Filed LOA for ${p.fullName}` })
-      setFiling(false)
-      setF({ reason: '', startDate: todayISO(), expectedReturn: '', notes: '' })
-    } finally {
-      setSaving(false)
-    }
-  }
 
   return (
     <>
-      <SectionShell
-        title="Leave of absence history"
-        canAdd={canFile}
-        onAdd={() => setFiling(true)}
-        addLabel={activeLoa ? 'LOA on file' : 'File LOA'}
-      >
+      <SectionShell title="Leave of absence history">
         <p className="text-[12px] text-muted mb-4">Every leave is preserved · approved PARs create entries here automatically; records are never deleted on return.</p>
         {activeLoa && (
           <div className="mb-4 rounded-lg border border-amber-300/60 bg-amber-50 dark:bg-amber-500/10 dark:border-amber-500/30 px-3.5 py-2.5 text-[12.5px] text-amber-800 dark:text-amber-300">
-            Active leave on file{activeLoa.expected_return ? ` · expected return ${formatDate(activeLoa.expected_return)}` : ''} · a new LOA can't be filed until this one is returned.
+            Active leave on file{activeLoa.expected_return ? ` · expected return ${formatDate(activeLoa.expected_return)}` : ''}.
           </div>
         )}
         {rows.length === 0 ? (
@@ -389,23 +353,7 @@ export function LoaSection({ p }: { p: Personnel }) {
             ))}
           </div>
         )}
-        {!can('par.review') && <p className="text-[11.5px] text-muted mt-4">Filing an LOA requires supervisor access.</p>}
       </SectionShell>
-
-      <Modal open={filing} onClose={() => setFiling(false)} title={`File LOA · ${p.fullName}`}>
-        <div className="space-y-4">
-          <Field label="Reason"><input className="input" value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} placeholder="e.g. Medical leave, personal matter…" /></Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Start date"><input type="date" className="input" value={f.startDate} onChange={(e) => setF({ ...f, startDate: e.target.value })} /></Field>
-            <Field label="Expected return"><input type="date" className="input" value={f.expectedReturn} onChange={(e) => setF({ ...f, expectedReturn: e.target.value })} /></Field>
-          </div>
-          <Field label="Notes"><textarea className="input min-h-[80px]" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
-          <div className="flex justify-end gap-2">
-            <button className="btn-ghost" onClick={() => setFiling(false)}>Cancel</button>
-            <button className="btn-primary" disabled={!f.reason.trim() || saving} onClick={fileLoa}>{saving ? 'Filing…' : 'File LOA'}</button>
-          </div>
-        </div>
-      </Modal>
     </>
   )
 }

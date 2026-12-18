@@ -119,8 +119,7 @@ export function buildSeedDatabase(): Database {
       joinDate: toISODate(p.joinDate || p.trainingDate),
       status: mapStatus(p.activity, kind),
       discord: p.discord || '',
-      email: '',
-      phone: '',
+      discordId: '',
       supervisorId: null,
       notes: p.notes || '',
       sourceNotes: p.createdFrom || '',
@@ -297,6 +296,34 @@ export function buildSeedDatabase(): Database {
 
 export function personById(db: Database, id: string | null | undefined): Personnel | undefined {
   return db.personnel.find((p) => p.id === id)
+}
+
+const ID_PREFIX = /^(?:off|cad|trn)-/i
+
+/** Strip the internal kind prefix from a personnel id ('off-101' → '101'). */
+export function stripPersonnelPrefix(id: string): string {
+  return id.replace(ID_PREFIX, '')
+}
+
+/**
+ * Resolve a dossier reference · accepts the internal id ('off-101'), the bare
+ * badge number ('101'), or the callsign. Callsign matches win over stripped
+ * ids so friendly URLs keep working.
+ */
+export function personByRef(db: Database, ref: string | null | undefined): Personnel | undefined {
+  if (!ref) return undefined
+  const exact = personById(db, ref)
+  if (exact) return exact
+  const r = ref.trim()
+  if (!r) return undefined
+  return db.personnel.find((p) => p.callsign === r)
+    ?? db.personnel.find((p) => stripPersonnelPrefix(p.id) === r)
+}
+
+/** Canonical dossier path · prefers the badge/callsign over internal ids. */
+export function personnelPath(p: Personnel): string {
+  const ref = (p.callsign || '').trim()
+  return `/personnel/${encodeURIComponent(ref || p.id)}`
 }
 
 export function subdivisionsOf(db: Database, personnelId: string): Subdivision[] {

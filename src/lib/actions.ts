@@ -10,6 +10,7 @@ import {
   PersonnelDocument,
   DisciplinaryRecord,
   VacantPosition,
+  isSubdivisionLeaderTitle,
 } from '../types'
 import { nowISO, todayISO, personById, eventsFor } from './seed'
 import { callsignFor } from './callsignDirectory'
@@ -33,8 +34,7 @@ export function createPersonnel(db: Database, p: Partial<Personnel>): Personnel 
     joinDate: p.joinDate || null,
     status: p.status || 'Active',
     discord: p.discord || '',
-    email: p.email || '',
-    phone: p.phone || '',
+    discordId: p.discordId || '',
     supervisorId: p.supervisorId || null,
     notes: p.notes || '',
     sourceNotes: 'Manual entry',
@@ -140,7 +140,7 @@ export function removeMember(db: Database, subId: string, personnelId: string) {
   }
 }
 
-export function appointLeader(db: Database, subId: string, personnelId: string, title: string) {
+export function appointLeader(db: Database, subId: string, personnelId: string, title: string, authority?: string | null) {
   const s = db.subdivisions.find((x) => x.id === subId)
   if (!s) return
   // end any current holder of same title
@@ -148,14 +148,37 @@ export function appointLeader(db: Database, subId: string, personnelId: string, 
     if (l.title === title && !l.endedOn) l.endedOn = todayISO()
   }
   s.leadership.push({ personnelId, title, startedOn: todayISO(), endedOn: null })
-  addCareerEvent(db, personnelId, 'leadership_appointment', todayISO(), `${title} · ${s.name}`, `Appointed ${title} of ${s.name}.`)
+  addCareerEvent(db, personnelId, 'leadership_appointment', todayISO(), `${title} · ${s.name}`, `Appointed ${title} of ${s.name}.`, authority || null, { authority: authority || '', newDetail: `${title} · ${s.name}` })
 }
 
-export function removeLeader(db: Database, subId: string, personnelId: string, title: string) {
+export function removeLeader(db: Database, subId: string, personnelId: string, title: string, authority?: string | null) {
   const s = db.subdivisions.find((x) => x.id === subId)
   if (!s) return
   const l = s.leadership.find((x) => x.personnelId === personnelId && x.title === title && !x.endedOn)
-  if (l) l.endedOn = todayISO()
+  if (l) {
+    l.endedOn = todayISO()
+    addCareerEvent(db, personnelId, 'other', todayISO(), `Ended ${title} · ${s.name}`, `Leadership appointment as ${title} of ${s.name} ended.`, authority || null, { authority: authority || '', previousDetail: `${title} · ${s.name}` })
+  }
+}
+
+// Subdivision leadership is limited to Supervisor/Lead. Any active appointment
+// under another title is ended and the officer returns to the member roster.
+// Idempotent · safe to run on every load; returns true when it changed anything.
+export function normalizeSubdivisionLeadership(db: Database): boolean {
+  let changed = false
+  for (const s of db.subdivisions) {
+    for (const l of s.leadership) {
+      if (l.endedOn || isSubdivisionLeaderTitle(l.title)) continue
+      changed = true
+      l.endedOn = todayISO()
+      addCareerEvent(db, l.personnelId, 'other', todayISO(), `Returned to ${s.name} roster`, `Subdivision position "${l.title}" is not a valid leadership role; returned to the member roster.`, null, { previousDetail: `${l.title} · ${s.name}` })
+      if (!s.members.some((m) => m.personnelId === l.personnelId && !m.endedOn)) {
+        s.members.push({ personnelId: l.personnelId, role: 'Member', startedOn: l.startedOn || todayISO(), endedOn: null, notes: '' })
+        addCareerEvent(db, l.personnelId, 'subdivision_joined', todayISO(), `Joined ${s.name}`, `Returned to ${s.name} as Member.`)
+      }
+    }
+  }
+  return changed
 }
 
 // ─── Disciplinary ────────────────────────────────────────────────────────────

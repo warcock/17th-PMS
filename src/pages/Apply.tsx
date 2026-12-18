@@ -77,7 +77,6 @@ function wordCount(s: string) {
 
 export default function Apply() {
   const { user, userProfile, personnelId, loading: authLoading } = useAuth()
-  const isPersonnel = !!personnelId || !!userProfile?.personnel_id
   const [dashboard, setDashboard] = useState<ApplicantDashboard | null>(null)
   const [dashboardLoading, setDashboardLoading] = useState(true)
   const [dashboardError, setDashboardError] = useState('')
@@ -135,6 +134,9 @@ export default function Apply() {
   const profile = dashboard?.profile
   const eligibility = dashboard?.eligibility
   const isMember = profile?.membership_status === 'member'
+  // Separated personnel (resigned/terminated) may reapply — the personnel
+  // block only applies while they still hold active service.
+  const isPersonnel = (!!personnelId || !!userProfile?.personnel_id) && dashboard?.profile?.personnel_separated !== true
 
   const validate = (): boolean => {
     const er: typeof errors = {}

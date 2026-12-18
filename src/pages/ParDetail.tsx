@@ -2,9 +2,11 @@ import { useMemo, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { useDatabase } from '../lib/store'
 import { useAuth } from '../contexts/AuthContext'
-import { personById, formatDate } from '../lib/seed'
+import { personById, formatDate, personnelPath } from '../lib/seed'
 import { parTransition, completePar } from '../lib/actions'
-import { insertModuleRow } from '../lib/moduleDb'
+import { insertModuleRow, useModuleTable } from '../lib/moduleDb'
+import { evaluatePromotions } from '../lib/promotions'
+import { LoaHistoryRow } from '../types/records'
 import {
   PAR_TYPE_LABELS, can, ELEVATED_PAR_TYPES,
 } from '../types'
@@ -39,9 +41,23 @@ export default function ParDetail() {
   const [note, setNote] = useState('')
   const [actionModal, setActionModal] = useState<null | 'info' | 'reject' | 'approve' | 'complete'>(null)
   const toast = useToast()
+  const loa = useModuleTable<LoaHistoryRow>('personnel_loa_history')
 
   const par = useMemo(() => db?.pars.find((p) => p.id === id), [db, id])
   const subject = par && db ? personById(db, par.subjectId) : undefined
+
+  // Promotion PARs are revalidated against live eligibility · if the member
+  // became ineligible after submission, flag it for the reviewer.
+  const promoEval = useMemo(() => {
+    if (!db || !par || par.type !== 'promotion' || !par.subjectId) return null
+    if (!['submitted', 'under_review', 'info_requested', 'approved'].includes(par.status)) return null
+    const target = (par.fields.newRank || '').trim().toLowerCase()
+    const evals = evaluatePromotions(db, { loaRows: loa.rows })
+    return evals.find((e) =>
+      e.personnel.id === par.subjectId &&
+      (!target || e.pathway.toRank.toLowerCase() === target)
+    ) || null
+  }, [db, par?.id, par?.type, par?.subjectId, par?.status, par?.fields?.newRank, loa.rows])
 
   if (!db) return null
   if (!par) {
@@ -139,7 +155,7 @@ export default function ParDetail() {
             </div>
             <h1 className="font-serif text-[26px] font-semibold tracking-tight">{PAR_TYPE_LABELS[par.type]}</h1>
             <div className="text-[12.5px] text-muted mt-1.5">
-              Subject: {subject ? <Link to={`/personnel/${subject.id}`} className="link">{subject.fullName} (#{subject.callsign})</Link> : '·'}
+              Subject: {subject ? <Link to={personnelPath(subject)} className="link">{subject.fullName} (#{subject.callsign})</Link> : '·'}
               {' · '}Requester: {par.requesterName}
             </div>
           </div>
@@ -150,6 +166,21 @@ export default function ParDetail() {
             {par.completedAt && <div>Completed {formatDate(par.completedAt.slice(0, 10))}</div>}
           </div>
         </div>
+
+        {promoEval && !promoEval.eligible && (
+          <div className="px-4 sm:px-7 py-4 border-b border-amber/25 bg-amberSoft/50">
+            <div className="flex items-start gap-2.5 text-[12.5px]">
+              <AlertTriangle size={15} className="text-amber shrink-0 mt-0.5" />
+              <div>
+                <span className="font-semibold text-amber">Eligibility changed — {subject?.fullName} no longer meets promotion requirements:</span>
+                <ul className="list-disc pl-4 mt-1 text-inkSoft space-y-0.5">
+                  {promoEval.failures.map((f) => <li key={f.key}>{f.label} — {f.detail}</li>)}
+                </ul>
+                <div className="text-[11px] text-muted mt-1.5">Re-evaluated live · review before approving or completing this request.</div>
+              </div>
+            </div>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 lg:grid-cols-3">
           {/* main column */}

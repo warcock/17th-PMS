@@ -6,6 +6,7 @@ import { useAuth } from '../contexts/AuthContext'
 import { PageHeader, SearchInput, EmptyState, Modal, Field, GlideSelect } from '../components/ui'
 import { createPersonnel, issuedCallsigns } from '../lib/actions'
 import { can, Personnel } from '../types'
+import { personnelPath } from '../lib/seed'
 import { FolderCard, BandRule, badgeCompare } from './PersonnelArchive'
 import { Plus, LayoutGrid, List } from 'lucide-react'
 
@@ -162,7 +163,7 @@ export default function Cadets() {
                   return (
                     <tr key={p.id} className="hover:bg-ivory/40 transition-colors">
                       <td className="td">
-                        <Link to={`/personnel/${p.id}`} className="font-medium text-ink hover:text-accent">{p.fullName}</Link>
+                        <Link to={personnelPath(p)} className="font-medium text-ink hover:text-accent">{p.fullName}</Link>
                       </td>
                       <td className="td font-mono text-[12px]">{p.callsign ? `#${p.callsign}` : '·'}</td>
                       <td className="td">{grad ? 'Graduated' : (p.status || 'Active')}</td>
@@ -170,7 +171,7 @@ export default function Cadets() {
                       <td className="td">{fto ? fto.fullName : '·'}</td>
                       <td className="td text-muted">{p.joinDate || '·'}</td>
                       <td className="td text-right">
-                        <Link to={`/personnel/${p.id}`} className="link text-[12px]">Open →</Link>
+                        <Link to={personnelPath(p)} className="link text-[12px]">Open →</Link>
                       </td>
                     </tr>
                   )

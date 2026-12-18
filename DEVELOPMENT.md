@@ -77,8 +77,9 @@
 ## Recruitment calendar
 
 - `supabase_v2_recruitment_calendar.sql` — `recruitment_events` (interview/academy, host, optional linked application, published flag) + `recruitment_event_attendees` (RSVP, keyed `staff:<uid>` / `app:<discord id>`); new `recruitment_events.view`/`manage` permissions; `applicant_dashboard()` extended with `events` (host, attendees, attending) gated on an approved application; `applicant_event_rsvp()` RPC for applicant RSVPs. Apply after `supabase_v2_discord_recruitment.sql`.
-- `src/components/WeekCalendar.tsx` — shared Mon–Sun week grid (multi-day events, prev/next/Today). `src/components/EventDetailModal.tsx` — event details + attendee list + Attend toggle.
-- `RecruitmentCalendar` page (`/recruitment-calendar`, `recruitment_events.view`) — staff manage events and RSVP. Applicant `/recruitment` dashboard shows the same week calendar once their application is approved.
+- `supabase_v3_recruitment_calendar.sql` — six event categories (interview/academy/training/orientation/meeting/other), `title`, `timezone`, `status`/`cancelled_*`, `max_attendees`, `rsvp_enabled`, `assigned_to`; attendee `status` (going/not_going/awaiting/attended/absent/excused); refreshed `applicant_dashboard()` (title, tz, status, RSVP fields, staff-only attendee names, `my_status`, hides cancelled) and `applicant_event_rsvp()` (rejects cancelled/RSVP-disabled events). Apply after the v2 calendar migration.
+- `src/components/ScheduleCalendar.tsx` — shared month/week/agenda calendar (multi-day events, prev/next/Today, date jump, day sheet). `src/components/EventDetailModal.tsx` — event details, RSVP, staff attendance management, edit/cancel/delete actions.
+- `RecruitmentCalendar` page (`/recruitment-calendar`, `recruitment_events.view`) — staff manage events (create/edit form with conflict warnings, linked-application interview sync), RSVP, and mark attendance. Applicant `/recruitment` dashboard shows the same calendar once their application is approved.
 
 ## Verified
 
@@ -89,3 +90,10 @@
 
 - Document "attachments" store metadata (name/size/kind); binary upload to Supabase Storage is schema-ready but not wired in demo mode.
 - Supabase `persist()` does diff-based writes per table; child collections (PAR approvals/attachments, subdivision members/leadership) are replaced per changed parent.
+
+## Promotion eligibility monitor
+
+- `supabase_v5_promotion_monitor.sql` — `promotions.view` permission (supervisor+) + `promotion_pathway_scope()` helper encoding the role→pathway ceiling. Apply after `supabase_v2_foundation.sql`.
+- `src/lib/promotions.ts` — live eligibility engine: 14-day wait from latest `promotion` career event, next-rank vacancies from `vacant_positions`, active strikes (`Strike` actionType, Active/Appealed only), LOA/status gates; cadets/trainees/separated excluded. `visiblePathwayIndexes()` scopes pathways by role (supervisor → HC → command).
+- `src/components/PromotionMonitor.tsx` — `usePromotionMonitor()` hook + header medal button with eligible-count badge and grouped drawer; links to `/promotions` (`Promotions.tsx`) for filters, search, sort and per-personnel evaluation breakdown.
+- Promotion recommendations deep-link into `ParNew` (`?type=promotion&subject=&rank=&note=`); `ParDetail` revalidates pending promotion PARs live and flags members who became ineligible.

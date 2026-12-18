@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useDatabase } from '../lib/store'
 import { useAuth } from '../contexts/AuthContext'
 import { usePermissions } from '../lib/permissions'
 import { PageHeader, StatusChip, SearchInput, EmptyState, GlideSelect } from '../components/ui'
-import { personById, formatDate } from '../lib/seed'
+import { personById, formatDate, personnelPath } from '../lib/seed'
 import { parCounts } from '../lib/actions'
 import { PAR_TYPE_LABELS, ParStatus, ParType } from '../types'
 import { Plus, FileSignature } from 'lucide-react'
@@ -57,7 +57,8 @@ export default function Pars() {
   const { userProfile } = useAuth()
   const { can } = usePermissions()
   const canReview = can('par.review')
-  const [tab, setTab] = useState('open')
+  const [params] = useSearchParams()
+  const [tab, setTab] = useState(TABS.some((t) => t.id === params.get('tab')) ? params.get('tab')! : 'open')
   const [query, setQuery] = useState('')
   const [typeFilter, setTypeFilter] = useState('')
 
@@ -170,7 +171,7 @@ export default function Pars() {
                     <td className="td font-medium text-ink">{PAR_TYPE_LABELS[par.type]}</td>
                     <td className="td">
                       {subject ? (
-                        <Link to={`/personnel/${subject.id}`} className="link">{subject.fullName} <span className="text-muted font-mono text-[11px]">#{subject.callsign}</span></Link>
+                        <Link to={personnelPath(subject)} className="link">{subject.fullName} <span className="text-muted font-mono text-[11px]">#{subject.callsign}</span></Link>
                       ) : '·'}
                     </td>
                     <td className="td text-[12.5px]">{par.requesterName}</td>

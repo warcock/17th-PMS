@@ -8,8 +8,8 @@ import { FtoReportRow, FtoChecklistItemRow, FtoCadetChecklistRow, FtoChecklistTe
 import { useAutoProvisionChecklists } from '../lib/ftoProvision'
 import { groupFtoTasks } from '../lib/ftoGroups'
 import { PageHeader, Modal, Field, EmptyState } from '../components/ui'
+import { PersonnelPicker } from '../components/PersonnelPicker'
 import { formatDate } from '../lib/seed'
-import { CadetListRow } from '../components/CadetListRow'
 import { ClipboardCheck, Plus, Pencil, FileText, CheckCircle2 } from 'lucide-react'
 import SpringCheck from '../components/SpringCheck'
 
@@ -23,7 +23,6 @@ export default function FtoReports() {
   const { can } = usePermissions()
   const { userProfile, personnelId } = useAuth()
   const [selectedCadet, setSelectedCadet] = useState<string>('')
-  const [cadetQuery, setCadetQuery] = useState('')
   const [searchParams] = useSearchParams()
   const [editing, setEditing] = useState<FtoReportRow | 'new' | null>(null)
   // checklist toggles made inside the report modal before a new report exists
@@ -32,27 +31,25 @@ export default function FtoReports() {
   const canManage = can('fto.reports.manage')
 
   // active cadets + graduated ex-cadets (their training files stay viewable)
+  // · only Active personnel are listed — resigned/terminated/LOA/etc are hidden
   // · sorted in-training first, then alphabetically
   const cadets = useMemo(() => {
     if (!db) return []
     const gradIds = new Set(db.cadetRecords.filter((c) => c.graduated).map((c) => c.personnelId))
     return db.personnel
-      .filter((p) => p.kind === 'cadet' || gradIds.has(p.id))
+      .filter((p) => (p.kind === 'cadet' || gradIds.has(p.id)) && p.status === 'Active')
       .sort((a, b) => Number(gradIds.has(a.id)) - Number(gradIds.has(b.id)) || a.fullName.localeCompare(b.fullName))
   }, [db])
 
-  // search + split into in-training / graduated groups for the picker panel
+  // split into in-training / graduated groups for the register picker
+  // (the picker applies its own search filter)
   const cadetGroups = useMemo(() => {
-    const q = cadetQuery.trim().toLowerCase()
     const gradIds = new Set((db?.cadetRecords || []).filter((c) => c.graduated).map((c) => c.personnelId))
-    const match = (p: (typeof cadets)[number]) =>
-      !q || p.fullName.toLowerCase().includes(q) ||
-      (p.callsign || '').toLowerCase().includes(q) ||
-      (p.rank || '').toLowerCase().includes(q)
-    const active = cadets.filter((p) => !gradIds.has(p.id) && match(p))
-    const grads = cadets.filter((p) => gradIds.has(p.id) && match(p))
-    return { active, grads }
-  }, [cadets, cadetQuery, db])
+    return {
+      active: cadets.filter((p) => !gradIds.has(p.id)),
+      grads: cadets.filter((p) => gradIds.has(p.id)),
+    }
+  }, [cadets, db])
 
   // seed every cadet's checklist here too, so reports aren't blocked waiting
   // for someone to open the checklists page first · needs checklists.manage
@@ -124,43 +121,23 @@ export default function FtoReports() {
               <div className="eyebrow">Personnel</div>
               <span className="text-[11px] text-muted">{cadetGroups.active.length + cadetGroups.grads.length} cadets</span>
             </div>
-            <input
-              className="input mb-3"
-              placeholder="Search name, callsign, rank…"
-              value={cadetQuery}
-              onChange={(e) => setCadetQuery(e.target.value)}
-            />
             {cadets.length === 0 ? (
               <div className="text-[13px] text-muted px-1">No cadets on record.</div>
-            ) : cadetGroups.active.length + cadetGroups.grads.length === 0 ? (
-              <div className="text-[13px] text-muted px-1">No cadets match “{cadetQuery}”.</div>
             ) : (
-              <div data-lenis-prevent className="space-y-4 max-h-[70vh] overflow-y-auto pr-1 overscroll-contain">
-                {([
-                  ['In training', cadetGroups.active],
-                  ['Graduated', cadetGroups.grads],
-                ] as const).map(([label, list]) => list.length === 0 ? null : (
-                  <div key={label}>
-                    <div className="text-[10px] font-semibold uppercase tracking-micro text-muted px-1 mb-1.5">
-                      {label} · {list.length}
-                    </div>
-                    <div className="space-y-2">
-                      {list.map((c) => {
-                        const count = reports.rows.filter((r) => r.cadet_id === c.id).length
-                        return (
-                          <CadetListRow
-                            key={c.id}
-                            p={c}
-                            meta={count ? `${count} report${count === 1 ? '' : 's'}` : 'No reports'}
-                            selected={selectedCadet === c.id}
-                            onSelect={() => setSelectedCadet(c.id)}
-                          />
-                        )
-                      })}
-                    </div>
-                  </div>
-                ))}
-              </div>
+              <PersonnelPicker
+                people={cadets}
+                groups={[
+                  { title: 'In training', people: cadetGroups.active },
+                  { title: 'Graduated', people: cadetGroups.grads },
+                ]}
+                value={selectedCadet}
+                onChange={(id) => { if (id) setSelectedCadet(id) }}
+                meta={(c) => {
+                  const count = reports.rows.filter((r) => r.cadet_id === c.id).length
+                  return count ? `${count} report${count === 1 ? '' : 's'}` : 'No reports'
+                }}
+                scrollClassName="max-h-[65vh]"
+              />
             )}
           </div>
         </div>

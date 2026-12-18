@@ -48,8 +48,8 @@ export interface Personnel {
   joinDate: string | null // ISO yyyy-mm-dd
   status: PersonnelStatus
   discord: string
-  email: string
-  phone: string
+  /** Immutable Discord user ID (snowflake) · personnel_private.discord_user_id · used for Discord SSO/notifications. */
+  discordId: string
   supervisorId: string | null
   notes: string
   sourceNotes: string
@@ -67,10 +67,15 @@ export interface SubdivisionMember {
 
 export interface SubdivisionLeader {
   personnelId: string
-  title: string // e.g. "Commander", "Deputy Commander"
+  title: string // e.g. "Supervisor", "Lead"
   startedOn: string
   endedOn: string | null
 }
+
+// The only subdivision leadership positions. Everyone else on a unit is a member.
+export const SUBDIVISION_LEADER_TITLES = ['Supervisor', 'Lead'] as const
+export const isSubdivisionLeaderTitle = (t: string) =>
+  (SUBDIVISION_LEADER_TITLES as readonly string[]).includes(t)
 
 export interface Subdivision {
   id: string

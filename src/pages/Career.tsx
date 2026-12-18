@@ -1,15 +1,19 @@
 import { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useDatabase } from '../lib/store'
 import { PageHeader, SearchInput, EmptyState, GlideSelect } from '../components/ui'
-import { personById, formatDate } from '../lib/seed'
+import { personById, formatDate, personnelPath } from '../lib/seed'
 import { CAREER_EVENT_LABELS, CareerEventType } from '../types'
 import { History } from 'lucide-react'
 
 export default function Career() {
   const { db } = useDatabase()
-  const [query, setQuery] = useState('')
-  const [typeFilter, setTypeFilter] = useState('')
+  const [params] = useSearchParams()
+  const [query, setQuery] = useState(params.get('q') || '')
+  const [typeFilter, setTypeFilter] = useState(() => {
+    const t = params.get('type')
+    return t && t in CAREER_EVENT_LABELS ? t : ''
+  })
 
   const events = useMemo(() => {
     if (!db) return []
@@ -82,7 +86,7 @@ export default function Career() {
                         <span className="text-[10.5px] uppercase tracking-micro text-muted">{CAREER_EVENT_LABELS[e.type as CareerEventType] || e.type}</span>
                       </div>
                       <div className="text-[12.5px] text-muted mt-0.5">
-                        {p ? <Link to={`/personnel/${p.id}`} className="link">{p.fullName}</Link> : 'Unknown personnel'}
+                        {p ? <Link to={personnelPath(p)} className="link">{p.fullName}</Link> : 'Unknown personnel'}
                         {p && <span className="font-mono text-[11px]"> #{p.callsign}</span>}
                         {e.description ? ` · ${e.description}` : ''}
                       </div>

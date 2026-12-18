@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, Navigate } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 import { isDevelopmentMode, supabase } from '../lib/supabase'
 import { fetchApplicantDashboard, recheckDiscordMembership, applicantUpdateNotice } from '../lib/discord'
@@ -7,11 +7,10 @@ import DiscordAuthButton from '../components/DiscordAuthButton'
 import {
   ApplicantDashboard,
   ApplicantDashboardApplication,
-  RECRUITMENT_EVENT_KIND_LABELS,
   orderedApplicationResponses,
   APPLICATION_QUESTION_NUMBERS,
 } from '../types/recruitment'
-import WeekCalendar, { mondayOf, formatTimeRange } from '../components/WeekCalendar'
+import ScheduleCalendar from '../components/ScheduleCalendar'
 import EventDetailModal from '../components/EventDetailModal'
 import { StatusChip, Modal } from '../components/ui'
 import { Spinner } from '../components/ui/spinner'
@@ -38,8 +37,114 @@ function initials(name: string): string {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map((x) => x[0]).join('').toUpperCase() || 'A'
 }
 
+function Sk({ className = '' }: { className?: string }) {
+  return <div className={`rounded bg-line/60 animate-pulse ${className}`} />
+}
+
+// Dashboard-shaped skeleton · mirrors the profile card, eligibility strip,
+// schedule card and applications/timeline grid.
+function RecruitmentSkeleton() {
+  return (
+    <div className="min-h-screen text-ink grain" role="status" aria-label="Loading recruitment dashboard">
+      <div className="fixed inset-0 -z-10">
+        <img src="/login-bg.webp" alt="" className="w-full h-full object-cover" />
+        <div className="absolute inset-0 bg-ivory/70" />
+      </div>
+      <header className="border-b border-lineSoft bg-surface/80 backdrop-blur sticky top-0 z-40">
+        <div className="max-w-5xl mx-auto px-5 h-16 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <Sk className="w-9 h-9 rounded-md" />
+            <div className="space-y-1.5">
+              <Sk className="h-3.5 w-36" />
+              <Sk className="h-2.5 w-24" />
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <Sk className="h-8 w-16" />
+            <Sk className="h-8 w-20" />
+            <Sk className="h-8 w-20" />
+          </div>
+        </div>
+      </header>
+      <main className="max-w-5xl mx-auto px-5 py-10 sm:py-14">
+        {/* discord identity card */}
+        <section className="card !rounded-md p-6 sm:p-8 mb-6">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-5">
+            <Sk className="w-20 h-20 rounded-full shrink-0" />
+            <div className="flex-1 space-y-2.5 min-w-0">
+              <Sk className="h-3 w-28" />
+              <Sk className="h-7 w-56 max-w-full" />
+              <Sk className="h-3 w-72 max-w-full" />
+              <Sk className="h-5 w-40" />
+            </div>
+            <Sk className="h-8 w-32 self-start sm:self-center" />
+          </div>
+        </section>
+        {/* eligibility strip */}
+        <section className="card !rounded-md p-5 sm:p-6 mb-6">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+            <div className="flex-1 space-y-2">
+              <Sk className="h-3 w-36" />
+              <Sk className="h-4 w-64 max-w-full" />
+            </div>
+            <Sk className="h-9 w-32" />
+          </div>
+        </section>
+        {/* schedule card */}
+        <section className="card !rounded-md p-6 sm:p-7 mb-6">
+          <div className="flex items-center justify-between mb-5">
+            <div className="space-y-2">
+              <Sk className="h-3 w-20" />
+              <Sk className="h-6 w-52" />
+            </div>
+            <Sk className="h-3 w-44 hidden sm:block" />
+          </div>
+          <div className="grid grid-cols-7 gap-2">
+            {Array.from({ length: 14 }).map((_, i) => <Sk key={i} className="h-20 rounded-md" />)}
+          </div>
+        </section>
+        {/* applications + timeline */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <section className="lg:col-span-2 card !rounded-md p-6">
+            <div className="flex items-center justify-between mb-5">
+              <div className="space-y-2">
+                <Sk className="h-3 w-32" />
+                <Sk className="h-6 w-40" />
+              </div>
+              <Sk className="h-3 w-16" />
+            </div>
+            <div className="space-y-4">
+              {Array.from({ length: 2 }).map((_, i) => (
+                <div key={i} className="rounded-lg border border-lineSoft bg-ivory/40 p-5 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <Sk className="h-4 w-48" />
+                    <Sk className="h-5 w-24 rounded-full" />
+                  </div>
+                  <Sk className="h-3 w-full" />
+                  <Sk className="h-3 w-2/3" />
+                </div>
+              ))}
+            </div>
+          </section>
+          <aside className="card !rounded-md p-6">
+            <Sk className="h-3 w-28 mb-4" />
+            <div className="space-y-4">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div key={i} className="space-y-1.5">
+                  <Sk className="h-3.5 w-3/4" />
+                  <Sk className="h-3 w-1/2" />
+                </div>
+              ))}
+            </div>
+          </aside>
+        </div>
+      </main>
+    </div>
+  )
+}
+
 export default function Recruitment() {
-  const { user, loading: authLoading, signOut } = useAuth()
+  const { user, userProfile, loading: authLoading, signOut } = useAuth()
   const [data, setData] = useState<ApplicantDashboard | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -47,8 +152,9 @@ export default function Recruitment() {
   const [notice, setNotice] = useState<string | null>(null)
   const [noticeDismissed, setNoticeDismissed] = useState(false)
   const [viewing, setViewing] = useState<ApplicantDashboardApplication | null>(null)
-  const [weekStart, setWeekStart] = useState(() => mondayOf(new Date()))
+  const [cursor, setCursor] = useState(() => new Date())
   const [viewingEventId, setViewingEventId] = useState<string | null>(null)
+  const [rsvpError, setRsvpError] = useState('')
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -91,14 +197,7 @@ export default function Recruitment() {
   }
 
   if (authLoading || (user && loading)) {
-    return (
-      <div className="min-h-screen bg-ivory text-ink grain flex items-center justify-center">
-        <div className="text-center">
-          <Spinner className="mx-auto mb-3 h-6 w-6 text-accent" />
-          <div className="text-[13.5px] text-muted">Loading your recruitment dashboard…</div>
-        </div>
-      </div>
-    )
+    return <RecruitmentSkeleton />
   }
 
   if (!user) {
@@ -166,22 +265,43 @@ export default function Recruitment() {
   const restrictions = data.restrictions || []
   const eligibility = data.eligibility
   const isMember = profile.membership_status === 'member'
-  const isLinkedPersonnel = !!profile.personnel_id || eligibility?.reason === 'personnel'
-  // Approved applicants (accepted → trainee) get the shared interview/academy
-  // week calendar; everyone else sees the pipeline as before.
-  const applicationApproved = applications.some((a) => ['accepted', 'interviewee', 'trainee'].includes(a.status))
-  const scheduleEvents = data.events || []
+  // Separated personnel (resigned/terminated) count as applicants again —
+  // the personnel block only applies while they still hold active service.
+  const isLinkedPersonnel = (!!profile.personnel_id && profile.personnel_separated !== true) || eligibility?.reason === 'personnel'
+  // Personnel belong in the staff system — the applicant portal (and its
+  // schedule notices) is for non-personnel applicants only.
+  if (userProfile) return <Navigate to="/app" replace />
+  // Staged schedule visibility for non-personnel:
+  //   0 · awaiting review (or no approved application) → no calendar
+  //   1 · accepted / interviewee → interview events only
+  //   2 · trainee → interview + academy events
+  //   3 · personnel → all published events
+  const isPersonnel = isLinkedPersonnel
+  const scheduleStage = isPersonnel ? 3
+    : applications.some((a) => a.status === 'trainee') ? 2
+    : applications.some((a) => a.status === 'accepted' || a.status === 'interviewee') ? 1
+    : 0
+  const scheduleEvents = (data.events || []).filter((e) =>
+    scheduleStage === 3 ? true
+    : scheduleStage === 2 ? e.kind === 'interview' || e.kind === 'academy'
+    : e.kind === 'interview')
+  const showSchedule = scheduleStage >= 1
   const viewingEvent = viewingEventId ? scheduleEvents.find((e) => e.id === viewingEventId) || null : null
 
   const toggleAttend = async (attend: boolean) => {
     if (!viewingEvent) return
-    const { data: result, error } = await supabase.rpc('applicant_event_rsvp', {
-      p_event_id: viewingEvent.id,
-      p_attending: attend,
-    })
-    if (error) throw error
-    if (!result?.ok) throw new Error(result?.error || 'Could not update attendance.')
-    await load()
+    setRsvpError('')
+    try {
+      const { data: result, error } = await supabase.rpc('applicant_event_rsvp', {
+        p_event_id: viewingEvent.id,
+        p_attending: attend,
+      })
+      if (error) throw error
+      if (!result?.ok) throw new Error(result?.error || 'Could not update attendance.')
+      await load()
+    } catch (e: any) {
+      setRsvpError(e?.message || 'Could not update attendance. Please try again.')
+    }
   }
 
   return (
@@ -305,44 +425,35 @@ export default function Recruitment() {
           </section>
         )}
 
-        {applicationApproved && (
+        {showSchedule && (
           <section className="card !rounded-md p-6 sm:p-7 mb-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-5">
               <div>
                 <div className="eyebrow mb-1">Schedule</div>
                 <h2 className="font-serif text-[22px] font-semibold flex items-center gap-2">
-                  <CalendarDays size={19} className="text-accent" /> Interviews & academy
+                  <CalendarDays size={19} className="text-accent" /> {scheduleStage === 1 ? 'Interview schedule' : 'Interviews & academy'}
                 </h2>
               </div>
               <span className="text-[12px] text-muted">Times shown in your local timezone</span>
             </div>
-            <WeekCalendar
+            <ScheduleCalendar
               events={scheduleEvents}
-              weekStart={weekStart}
-              onWeekChange={setWeekStart}
-              renderEvent={(ev) => {
-                const interview = ev.kind === 'interview'
-                return (
-                  <button
-                    type="button"
-                    onClick={() => setViewingEventId(ev.id)}
-                    className={`w-full text-left rounded-md border px-1.5 py-1 text-[10.5px] leading-tight transition-colors cursor-pointer ${
-                      interview
-                        ? 'border-navyDeep/30 bg-navyDeep text-cream hover:opacity-85'
-                        : 'border-sage/40 bg-sageSoft text-sage hover:opacity-85'
-                    }`}
-                    title={`${RECRUITMENT_EVENT_KIND_LABELS[ev.kind] || ev.kind}${ev.host ? ` · ${ev.host}` : ''}\n${formatTimeRange(ev)}`}
-                  >
-                    <div className="font-semibold truncate">{RECRUITMENT_EVENT_KIND_LABELS[ev.kind] || ev.title}</div>
-                    <div className={interview ? 'text-cream/70' : 'text-sage/80'}>{formatTimeRange(ev)}</div>
-                    {ev.host && <div className={`truncate ${interview ? 'text-cream/60' : 'text-sage/70'}`}>{ev.host}</div>}
-                  </button>
-                )
+              cursor={cursor}
+              onCursorChange={setCursor}
+              onSelectEvent={(ev) => { setViewingEventId(ev.id); setRsvpError('') }}
+              eventMeta={(ev) => {
+                const parts: string[] = []
+                if (ev.host) parts.push(`by ${ev.host}`)
+                if (ev.location) parts.push(ev.location)
+                if (ev.attendee_count) parts.push(`${ev.attendee_count} attending`)
+                return parts.join(' · ')
               }}
             />
             {scheduleEvents.length === 0 && (
               <div className="mt-4 text-[12.5px] text-muted text-center">
-                No published events right now — check back as interview and academy dates are announced.
+                {scheduleStage === 1
+                  ? 'No interview dates published yet — check back once your interview is scheduled.'
+                  : 'No published events right now — check back as interview and academy dates are announced.'}
               </div>
             )}
           </section>
@@ -414,9 +525,12 @@ export default function Recruitment() {
       <ApplicationAnswersModal app={viewing} onClose={() => setViewing(null)} />
       <EventDetailModal
         event={viewingEvent}
-        attending={viewingEvent?.attending}
-        onToggleAttend={toggleAttend}
-        onClose={() => setViewingEventId(null)}
+        audience="applicant"
+        attendees={(viewingEvent?.attendees || []).map((name, i) => ({ id: `staff-${i}`, name, status: 'going' as const }))}
+        myStatus={viewingEvent?.my_status || null}
+        onRsvp={toggleAttend}
+        actionError={rsvpError || null}
+        onClose={() => { setViewingEventId(null); setRsvpError('') }}
       />
     </div>
   )

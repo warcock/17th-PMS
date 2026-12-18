@@ -14,6 +14,8 @@ import Pars from './pages/Pars'
 import ParDetail from './pages/ParDetail'
 import ParShell from './pages/ParShell'
 import ParNew from './pages/ParNew'
+import Promotions from './pages/Promotions'
+import Resources from './pages/Resources'
 import Cadets from './pages/Cadets'
 import Subdivisions from './pages/Subdivisions'
 import Discipline from './pages/Discipline'
@@ -21,7 +23,6 @@ import Career from './pages/Career'
 import Audit from './pages/Audit'
 import Settings from './pages/Settings'
 import Permissions from './pages/Permissions'
-import ModulePlaceholder from './pages/ModulePlaceholder'
 import Sops from './pages/Sops'
 import PracticeTests from './pages/PracticeTests'
 import Applications from './pages/Applications'
@@ -191,10 +192,15 @@ function App() {
   useEffect(() => {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
     const lenis = new Lenis({ lerp: 0.09, wheelMultiplier: 0.9 })
+    ;(window as unknown as { __lenis?: Lenis }).__lenis = lenis
     let raf = 0
     const loop = (t: number) => { lenis.raf(t); raf = requestAnimationFrame(loop) }
     raf = requestAnimationFrame(loop)
-    return () => { cancelAnimationFrame(raf); lenis.destroy() }
+    return () => {
+      cancelAnimationFrame(raf)
+      lenis.destroy()
+      delete (window as unknown as { __lenis?: Lenis }).__lenis
+    }
   }, [])
 
   return (
@@ -228,6 +234,7 @@ function App() {
                 <Route path="new" element={<ParNew />} />
                 <Route path=":id" element={<ParDetail />} />
               </Route>
+              <Route path="promotions" element={<RequirePerm perm="promotions.view"><Promotions /></RequirePerm>} />
               <Route path="cadets" element={<Cadets />} />
               <Route path="subdivisions" element={<Subdivisions />} />
               <Route path="discipline" element={<Discipline />} />
@@ -252,7 +259,7 @@ function App() {
 
               {/* Department */}
               <Route path="sops" element={<RequirePerm perm="sops.view"><Sops /></RequirePerm>} />
-              <Route path="resources" element={<RequirePerm perm="resources.view"><ModulePlaceholder eyebrow="Department" title="Resource Guide" description="Internal links, tools, references, and department contacts." planned={['Useful links and internal tools', 'Department references and training resources', 'External documentation', 'Important contact information', 'Admin-managed organization']} /></RequirePerm>} />
+              <Route path="resources" element={<RequirePerm perm="resources.view"><Resources /></RequirePerm>} />
 
               {/* Archives */}
               <Route path="resigned" element={<RequirePerm perm="resigned.view"><ResignedPersonnel /></RequirePerm>} />

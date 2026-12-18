@@ -7,7 +7,7 @@ import { useDatabase } from '../lib/store'
 import { SeparationEventRow } from '../types/records'
 import { updatePersonnel, addCareerEvent } from '../lib/actions'
 import { PageHeader, Modal, Field, SearchInput, EmptyState, StatusChip } from '../components/ui'
-import { formatDate, todayISO } from '../lib/seed'
+import { formatDate, todayISO, personnelPath } from '../lib/seed'
 import { RotateCcw, FolderOpen } from 'lucide-react'
 
 export default function ResignedPersonnel() {
@@ -114,7 +114,7 @@ export default function ResignedPersonnel() {
                       : <StatusChip status={p.status} />}
                   </td>
                   <td className="td text-right whitespace-nowrap">
-                    <Link to={`/personnel/${p.id}`} className="btn-ghost btn-sm"><FolderOpen size={12} /> Dossier</Link>
+                    <Link to={personnelPath(p)} className="btn-ghost btn-sm"><FolderOpen size={12} /> Dossier</Link>
                     {canManage && !latest?.reinstated_on && (
                       <button className="btn-ghost btn-sm ml-1" onClick={() => {
                         const open = separations.rows.filter((s) => s.personnel_id === p.id && !s.reinstated_on).sort((a, b) => b.separated_on.localeCompare(a.separated_on))[0]

@@ -1,9 +1,12 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useModuleTable } from '../lib/moduleDb'
 import { useAuth } from '../contexts/AuthContext'
 import { useDatabase } from '../lib/store'
+import { isDevelopmentMode } from '../lib/supabase'
+import { FIELD_TEST, FIELD_QUESTIONS } from '../lib/practiceSeed'
+import ResourceGuide from '../components/ResourceGuide'
 import { PageHeader, EmptyState, StatusChip } from '../components/ui'
-import { ClipboardList, ArrowLeft, ArrowRight, CheckCircle2, XCircle } from 'lucide-react'
+import { ClipboardList, ArrowLeft, ArrowRight, CheckCircle2, XCircle, BookOpen } from 'lucide-react'
 
 interface PracticeTest {
   id: string
@@ -44,11 +47,37 @@ export default function PracticeTests() {
   const { db } = useDatabase()
 
   const [view, setView] = useState<View>('list')
+  const [tab, setTab] = useState<'tests' | 'guide'>('tests')
   const [activeTest, setActiveTest] = useState<PracticeTest | null>(null)
   const [idx, setIdx] = useState(0)
   const [answers, setAnswers] = useState<Record<string, number>>({})
   const [result, setResult] = useState<{ score: number; total: number } | null>(null)
   const [submitting, setSubmitting] = useState(false)
+
+  // Demo mode: seed the field-operations test once so the module isn't empty.
+  // Production rows come from supabase_v6_field_reference_test.sql.
+  useEffect(() => {
+    if (!isDevelopmentMode || tests.loading || questions.loading) return
+    if (tests.rows.some((t) => t.id === FIELD_TEST.id)) return
+    void (async () => {
+      try {
+        await tests.insert({ ...FIELD_TEST, created_at: new Date().toISOString() })
+        for (const q of FIELD_QUESTIONS) {
+          await questions.insert({
+            id: crypto.randomUUID(),
+            test_id: FIELD_TEST.id,
+            position: q.position,
+            question: q.question,
+            options: q.options,
+            correct_index: q.correct_index,
+            explanation: q.explanation,
+          })
+        }
+      } catch (e) {
+        console.error('practice test seed failed', e)
+      }
+    })()
+  }, [tests.loading, questions.loading]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const testQuestions = useMemo(
     () => activeTest ? questions.rows.filter((q) => q.test_id === activeTest.id).sort((a, b) => a.position - b.position) : [],
@@ -209,7 +238,27 @@ export default function PracticeTests() {
         sub="SOP examinations · multiple choice with instant scoring and answer review."
       />
 
-      {tests.loading ? (
+      {/* tests / resource guide tabs */}
+      <div className="flex gap-1 mb-6 border-b border-lineSoft">
+        {([
+          { key: 'tests', label: 'Tests', icon: ClipboardList },
+          { key: 'guide', label: 'Resource Guide', icon: BookOpen },
+        ] as const).map((t) => (
+          <button
+            key={t.key}
+            onClick={() => setTab(t.key)}
+            className={`flex items-center gap-1.5 px-4 py-2.5 text-[13px] font-medium border-b-2 -mb-px transition-colors ${
+              tab === t.key ? 'border-sage text-ink' : 'border-transparent text-muted hover:text-ink'
+            }`}
+          >
+            <t.icon size={14} /> {t.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'guide' ? (
+        <ResourceGuide />
+      ) : tests.loading ? (
         <div className="space-y-3">{[0, 1, 2].map((i) => <div key={i} className="card h-24 animate-pulse" />)}</div>
       ) : tests.rows.length === 0 ? (
         <EmptyState title="No practice tests" sub="Tests will appear here once they have been published." />
@@ -239,7 +288,7 @@ export default function PracticeTests() {
         </div>
       )}
 
-      {myAttempts.length > 0 && (
+      {tab === 'tests' && myAttempts.length > 0 && (
         <div className="mt-10">
           <h2 className="font-serif text-[17px] font-semibold text-ink mb-3">Your attempt history</h2>
           <div className="card overflow-hidden">

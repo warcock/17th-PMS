@@ -9,9 +9,10 @@ import { useDatabase } from '../lib/store'
 import { useModuleTable } from '../lib/moduleDb'
 import { supabase, isDevelopmentMode } from '../lib/supabase'
 import type { ApplicationRow } from '../types/recruitment'
+import { PromotionMonitorButton } from './PromotionMonitor'
 import {
   ShieldCheck, FolderOpen, FileSignature, GraduationCap, Network,
-  Scale, History, ScrollText, Settings, LogOut, Landmark,
+  Scale, History, ScrollText, Settings, LogOut, Landmark, Medal,
   ClipboardList, Users, Ban, ClipboardCheck, ListChecks, FileText,
   BookOpen, Link2, Archive, KeyRound, CalendarDays,
 } from 'lucide-react'
@@ -36,6 +37,7 @@ const navigation: NavGroup[] = [
       { name: 'Overview', href: '/app', icon: ShieldCheck, perm: 'dashboard.view' },
       { name: 'Personnel Files', href: '/personnel', icon: FolderOpen, perm: 'personnel.view' },
       { name: 'PAR Requests', href: '/pars', icon: FileSignature, perm: 'par.submit' },
+      { name: 'Promotions', href: '/promotions', icon: Medal, perm: 'promotions.view' },
     ],
   },
   {
@@ -258,6 +260,7 @@ export default function Layout() {
               <span className="text-ink font-medium truncate">{current?.name || 'Overview'}</span>
             </div>
             <div className="flex items-center gap-3">
+              <PromotionMonitorButton />
               <button
                 onClick={flipTheme}
                 className="p-1.5 rounded text-muted hover:text-ink hover:bg-ivory transition-colors"

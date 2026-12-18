@@ -5,7 +5,7 @@ import { useDatabase } from '../lib/store'
 import { FtoCadetChecklistRow, FtoChecklistItemRow, FtoReportRow } from '../types/fto'
 import { isFtoEvalItem } from '../lib/ftoGroups'
 import { PageHeader, SearchInput, EmptyState, StatusChip } from '../components/ui'
-import { formatDate } from '../lib/seed'
+import { formatDate, personnelPath } from '../lib/seed'
 import { FolderOpen } from 'lucide-react'
 
 // Graduated cadets keep their full training file · they commission as officers
@@ -114,7 +114,7 @@ export default function GraduatedCadets() {
                     <td className="td text-[12.5px] text-inkSoft tabular-nums">{reportCount || '·'}</td>
                     <td className="td"><StatusChip status={p.status} /></td>
                     <td className="td text-right whitespace-nowrap">
-                      <Link to={`/personnel/${p.id}`} className="btn-ghost btn-sm"><FolderOpen size={12} /> Dossier</Link>
+                      <Link to={personnelPath(p)} className="btn-ghost btn-sm"><FolderOpen size={12} /> Dossier</Link>
                     </td>
                   </tr>
                 ))}

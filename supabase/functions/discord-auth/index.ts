@@ -295,6 +295,18 @@ async function ensurePersonnelAccess(
 ): Promise<void> {
   let personnelId: string | null = linkedPersonnelId || null
 
+  // Existing staff link: this auth user may already be tied to a personnel
+  // record through user_profiles even when the applicant profile isn't.
+  if (!personnelId) {
+    const { data: staffRow, error: staffError } = await supabase
+      .from('user_profiles')
+      .select('personnel_id')
+      .eq('user_id', supabaseUserId)
+      .maybeSingle()
+    if (staffError) throw staffError
+    personnelId = staffRow?.personnel_id || null
+  }
+
   const { data: privRows, error: privError } = await supabase
     .from('personnel_private')
     .select('personnel_id, discord_username, discord_user_id')
@@ -330,10 +342,19 @@ async function ensurePersonnelAccess(
       .eq('id', profileId)
       .is('personnel_id', null)
   }
+  // Grab the immutable Discord ID whenever it isn't already stored, and keep
+  // the handle in sync with the verified OAuth username so future sign-ins
+  // keep matching even if the member renamed on Discord.
   await supabase.from('personnel_private')
     .update({ discord_user_id: discordId })
     .eq('personnel_id', personnelId)
     .is('discord_user_id', null)
+  if (uname) {
+    await supabase.from('personnel_private')
+      .update({ discord_username: uname })
+      .eq('personnel_id', personnelId)
+      .neq('discord_username', uname)
+  }
 
   // Inherit the highest role held by any existing staff account for this
   // personnel record; default to viewer when none exists yet.
@@ -346,12 +367,56 @@ async function ensurePersonnelAccess(
     .map((r: any) => r.role)
     .sort((a: string, b: string) => (ROLE_RANK[b] ?? 0) - (ROLE_RANK[a] ?? 0))[0] || 'viewer'
 
-  const { data: person, error: personError } = await supabase
-    .from('personnel')
-    .select('full_name')
-    .eq('id', personnelId)
-    .maybeSingle()
-  if (personError) throw personError
+  let person: any = null
+  {
+    const { data, error } = await supabase
+      .from('personnel')
+      .select('id, full_name, status, kind')
+      .eq('id', personnelId)
+      .maybeSingle()
+    if (error) throw error
+    person = data
+  }
+
+  const isSeparated = (s?: string | null) => s === 'Resigned' || s === 'Terminated'
+
+  // Separated personnel (resigned/terminated) are applicants again — unless a
+  // newer ACTIVE record exists for the same Discord identity (rehire), in
+  // which case re-link to it. Truly separated members get any staff
+  // link/role stripped so Discord sign-in doesn't bounce them into the PMS.
+  // Reinstatement re-links on the next sign-in via personnel_private.discord_user_id.
+  if (isSeparated(person?.status)) {
+    const candidates = new Set<string>()
+    for (const r of rows) {
+      if (r.discord_user_id === discordId) candidates.add(r.personnel_id)
+      if (uname && normalizeDiscordName(r.discord_username) === uname) candidates.add(r.personnel_id)
+    }
+    candidates.delete(personnelId)
+    let active: any = null
+    if (candidates.size) {
+      const { data: cands, error: candError } = await supabase
+        .from('personnel')
+        .select('id, full_name, status, kind')
+        .in('id', [...candidates])
+      if (candError) throw candError
+      const actives = (cands || []).filter((c: any) => !isSeparated(c.status))
+      active = actives.find((c: any) => c.kind === 'officer') || actives[0] || null
+    }
+    if (!active) {
+      await supabase.from('user_profiles')
+        .update({ personnel_id: null, role: 'viewer' })
+        .eq('user_id', supabaseUserId)
+        .eq('personnel_id', personnelId)
+      return
+    }
+    personnelId = active.id
+    person = active
+    if (profileId) {
+      await supabase.from('applicant_profiles')
+        .update({ personnel_id: personnelId })
+        .eq('id', profileId)
+    }
+  }
 
   const { error: upsertError } = await supabase.from('user_profiles').upsert({
     user_id: supabaseUserId,

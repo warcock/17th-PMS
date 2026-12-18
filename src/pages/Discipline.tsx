@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { useDatabase } from '../lib/store'
 import { useAuth } from '../contexts/AuthContext'
 import { PageHeader, StatusChip, SearchInput, Modal, Field, EmptyState, GlideSelect } from '../components/ui'
-import { personById, formatDate, todayISO } from '../lib/seed'
+import { personById, formatDate, todayISO, personnelPath } from '../lib/seed'
 import { addDisciplinaryRecord } from '../lib/actions'
 import { can } from '../types'
 import { Plus } from 'lucide-react'
@@ -105,7 +105,7 @@ export default function Discipline() {
                   <tr key={d.id} className="hover:bg-ivory/40 transition-colors">
                     <td className="td"><span className="font-mono text-[11.5px] text-muted">{d.recordNumber}</span></td>
                     <td className="td">
-                      {p ? <Link to={`/personnel/${p.id}`} className="link font-medium">{p.fullName}</Link> : <span className="text-muted">Unknown</span>}
+                      {p ? <Link to={personnelPath(p)} className="link font-medium">{p.fullName}</Link> : <span className="text-muted">Unknown</span>}
                       {p && <div className="text-[11px] font-mono text-muted">#{p.callsign}</div>}
                     </td>
                     <td className="td">

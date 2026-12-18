@@ -311,13 +311,36 @@ export function restrictionDaysRemaining(r: ApplicantRestrictionRow, now: Date =
   return Math.max(0, Math.ceil(ms / 86400000))
 }
 
-// ─── Recruitment calendar (interviews & academy) ─────────────────────────────
+// ─── Recruitment calendar (interviews, academy & scheduling) ─────────────────
 
-export type RecruitmentEventKind = 'interview' | 'academy'
+export type RecruitmentEventKind =
+  | 'interview' | 'academy' | 'training' | 'orientation' | 'meeting' | 'other'
+
+export type RecruitmentEventStatus = 'scheduled' | 'cancelled'
+
+export type RecruitmentAttendeeStatus =
+  | 'going' | 'not_going' | 'awaiting' | 'attended' | 'absent' | 'excused'
 
 export const RECRUITMENT_EVENT_KIND_LABELS: Record<RecruitmentEventKind, string> = {
   interview: 'Interview',
   academy: 'Academy',
+  training: 'Training',
+  orientation: 'Orientation',
+  meeting: 'Meeting',
+  other: 'Other',
+}
+
+export const RECRUITMENT_EVENT_KINDS: RecruitmentEventKind[] = [
+  'interview', 'academy', 'training', 'orientation', 'meeting', 'other',
+]
+
+export const RECRUITMENT_ATTENDEE_STATUS_LABELS: Record<RecruitmentAttendeeStatus, string> = {
+  going: 'Going',
+  not_going: 'Not going',
+  awaiting: 'Awaiting response',
+  attended: 'Attended',
+  absent: 'Absent',
+  excused: 'Excused',
 }
 
 export interface RecruitmentEventRow {
@@ -325,10 +348,17 @@ export interface RecruitmentEventRow {
   kind: RecruitmentEventKind
   title: string
   host: string
+  assigned_to: string
   description: string
   location: string
   starts_at: string
   ends_at: string | null
+  timezone: string
+  status: RecruitmentEventStatus
+  cancelled_at: string | null
+  cancelled_by: string
+  max_attendees: number | null
+  rsvp_enabled: boolean
   application_id: string | null
   published: boolean
   created_by: string
@@ -341,7 +371,9 @@ export interface RecruitmentEventAttendeeRow {
   event_id: string
   attendee_key: string
   display_name: string
+  status: RecruitmentAttendeeStatus
   created_at: string
+  updated_at: string
 }
 
 export interface ApplicantDashboardEvent {
@@ -353,8 +385,13 @@ export interface ApplicantDashboardEvent {
   location: string
   starts_at: string
   ends_at: string | null
+  timezone: string
+  status: RecruitmentEventStatus
+  rsvp_enabled: boolean
+  max_attendees: number | null
+  attendee_count: number
   attendees: string[]
-  attending: boolean
+  my_status: RecruitmentAttendeeStatus | null
 }
 
 // ─── Applicant portal (Discord-authenticated) ────────────────────────────────
@@ -415,6 +452,8 @@ export interface ApplicantDashboardProfile {
   membership_verified_at: string | null
   invite_url: string
   personnel_id: string | null
+  /** True when the linked personnel record is Resigned/Terminated — they may reapply. */
+  personnel_separated?: boolean
   first_authenticated_at: string
   last_authenticated_at: string
 }

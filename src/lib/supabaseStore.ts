@@ -17,7 +17,7 @@ import { buildSeedDatabase } from './seed'
 
 // ─── row mappers ─────────────────────────────────────────────────────────────
 
-// Sensitive fields (email/phone/discord/notes) live in personnel_private and
+// Sensitive fields (discord/notes) live in personnel_private and
 // are merged in at load time · only rows the user's RLS grants are returned.
 const pRow = (p: Personnel) => ({
   id: p.id,
@@ -35,9 +35,8 @@ const pRow = (p: Personnel) => ({
 
 const privRow = (p: Personnel) => ({
   personnel_id: p.id,
-  email: p.email,
-  phone: p.phone,
   discord_username: p.discord,
+  discord_user_id: p.discordId || null,
   notes: p.notes,
   source_notes: p.sourceNotes,
   updated_at: p.updatedAt,
@@ -53,8 +52,7 @@ const pFrom = (r: any): Personnel => ({
   joinDate: r.join_date,
   status: r.status,
   discord: '',
-  email: '',
-  phone: '',
+  discordId: '',
   supervisorId: r.supervisor_id,
   notes: '',
   sourceNotes: '',
@@ -378,10 +376,23 @@ async function syncSubdivisions(before: Subdivision[], after: Subdivision[]) {
   }
   const memberRows: object[] = []
   const leaderRows: object[] = []
+  // Child rows are deleted and re-inserted wholesale, so ids only need to be
+  // unique within the batch — but a bare personnel+startedOn key collides when
+  // someone holds two titles or re-joins on the same day (Postgres rejects the
+  // upsert with "cannot affect row a second time"). Include the full record
+  // shape and suffix duplicates.
+  const seenMemberIds = new Set<string>()
+  const seenLeaderIds = new Set<string>()
+  const uniqId = (seen: Set<string>, base: string) => {
+    let id = base
+    while (seen.has(id)) id += '~'
+    seen.add(id)
+    return id
+  }
   for (const s of after) {
     if (!allChanged.includes(s.id)) continue
-    for (const m of s.members) memberRows.push({ id: `${s.id}:${m.personnelId}:${m.startedOn}`, ...mRow(s.id, m) })
-    for (const l of s.leadership) leaderRows.push({ id: `${s.id}:${l.personnelId}:${l.startedOn}`, ...lRow(s.id, l) })
+    for (const m of s.members) memberRows.push({ id: uniqId(seenMemberIds, `${s.id}:${m.personnelId}:${m.startedOn}:${m.endedOn ?? 'open'}`), ...mRow(s.id, m) })
+    for (const l of s.leadership) leaderRows.push({ id: uniqId(seenLeaderIds, `${s.id}:${l.personnelId}:${l.title}:${l.startedOn}:${l.endedOn ?? 'open'}`), ...lRow(s.id, l) })
   }
   if (memberRows.length) {
     const { error } = await supabase.from('subdivision_memberships').upsert(memberRows)
@@ -430,7 +441,7 @@ async function syncParChildren(before: PersonnelActionRequest[], after: Personne
 // fields · diff it independently of the personnel table.
 async function syncPersonnelPrivate(before: Personnel[], after: Personnel[]) {
   const bMap = new Map(before.map((p) => [p.id, JSON.stringify({
-    email: p.email, phone: p.phone, discord: p.discord, notes: p.notes, sourceNotes: p.sourceNotes,
+    discord: p.discord, discordId: p.discordId, notes: p.notes, sourceNotes: p.sourceNotes,
   })]))
   const upserts: object[] = []
   const afterIds = new Set(after.map((p) => p.id))
@@ -440,7 +451,7 @@ async function syncPersonnelPrivate(before: Personnel[], after: Personnel[]) {
   }
   for (const p of after) {
     const sig = JSON.stringify({
-      email: p.email, phone: p.phone, discord: p.discord, notes: p.notes, sourceNotes: p.sourceNotes,
+      discord: p.discord, discordId: p.discordId, notes: p.notes, sourceNotes: p.sourceNotes,
     })
     if (!bMap.has(p.id) || bMap.get(p.id) !== sig) upserts.push(privRow(p))
   }
@@ -488,9 +499,8 @@ export const supabaseStore = {
       const p = pFrom(r)
       const priv = privMap.get(p.id)
       if (priv) {
-        p.email = priv.email || ''
-        p.phone = priv.phone || ''
         p.discord = priv.discord_username || ''
+        p.discordId = priv.discord_user_id || ''
         p.notes = priv.notes || ''
         p.sourceNotes = priv.source_notes || ''
       }

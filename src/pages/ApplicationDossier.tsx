@@ -13,7 +13,7 @@ import {
   ApplicantProfileRow,
 } from '../types/recruitment'
 import { Modal, Field, EmptyState, StatusChip, DefRow } from '../components/ui'
-import { formatDate } from '../lib/seed'
+import { formatDate, personnelPath } from '../lib/seed'
 import { useToast } from '../lib/toast'
 import FuseButton from '../components/FuseButton'
 import SpringCheck from '../components/SpringCheck'
@@ -125,7 +125,8 @@ export default function ApplicationDossier() {
         id: traineeId, kind: 'trainee', callsign: '', fullName: applicantDisplayName(app),
         rank: 'Trainee', position: 'Trainee', joinDate: today, status: 'Active',
         discord: app.discord_username ? `@${app.discord_username}` : '',
-        email: '', phone: '', supervisorId: null,
+        discordId: app.discord_id || '',
+        supervisorId: null,
         notes: `Passed interview for application ${app.id.slice(0, 8)} · awaiting field training.`,
         sourceNotes: 'Recruitment conversion',
         createdAt: now, updatedAt: now,
@@ -268,7 +269,7 @@ export default function ApplicationDossier() {
         {app.cadet_id && (
           <div className="mt-4 rounded-lg bg-sageSoft/60 border border-sage/20 px-4 py-3 text-[12.5px] text-sage flex items-center gap-2">
             <GraduationCap size={14} />
-            Converted to trainee {cadet ? <Link to={`/personnel/${cadet.id}`} className="font-medium underline">{cadet.fullName}</Link> : app.cadet_id}
+            Converted to trainee {cadet ? <Link to={personnelPath(cadet)} className="font-medium underline">{cadet.fullName}</Link> : app.cadet_id}
             {app.decided_by ? ` · decided by ${app.decided_by} ${app.decided_at ? formatDate(app.decided_at.slice(0, 10)) : ''}` : ''}
           </div>
         )}
@@ -310,7 +311,7 @@ export default function ApplicationDossier() {
               {(applicantProfile?.server_nickname || app.discord_nickname) && <span>Server nickname · {applicantProfile?.server_nickname || app.discord_nickname}</span>}
               {app.discord_id && <span>Discord ID · <span className="font-mono">{app.discord_id}</span></span>}
               {applicantProfile && <span>Membership · {applicantProfile.membership_status === 'member' ? `Verified ${applicantProfile.membership_verified_at ? formatDate(applicantProfile.membership_verified_at.slice(0, 10)) : '·'}` : applicantProfile.membership_status === 'not_member' ? 'Not a member' : 'Unknown'}</span>}
-              {linkedPersonnel && <span>Personnel · <Link to={`/personnel/${linkedPersonnel.id}`} className="text-accent hover:underline">{linkedPersonnel.fullName}</Link></span>}
+              {linkedPersonnel && <span>Personnel · <Link to={personnelPath(linkedPersonnel)} className="text-accent hover:underline">{linkedPersonnel.fullName}</Link></span>}
               {!app.discord_id && <span>This application predates Discord verification.</span>}
             </div>
           </div>

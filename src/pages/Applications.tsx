@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useModuleTable } from '../lib/moduleDb'
 import { ApplicationRow, APPLICATION_STATUS_LABELS, ApplicationStatus, applicantDisplayName } from '../types/recruitment'
 import { PageHeader, SearchInput, EmptyState, StatusChip } from '../components/ui'
@@ -12,8 +12,12 @@ const STATUSES: ApplicationStatus[] = ['pending_review', 'accepted', 'interviewe
 
 export default function Applications() {
   const apps = useModuleTable<ApplicationRow>('applications')
+  const [params] = useSearchParams()
   const [q, setQ] = useState('')
-  const [statusFilter, setStatusFilter] = useState<string>('all')
+  const [statusFilter, setStatusFilter] = useState<string>(() => {
+    const s = params.get('status')
+    return s && (STATUSES as string[]).includes(s) ? s : 'all'
+  })
 
   const rows = useMemo(() => {
     let list = apps.rows

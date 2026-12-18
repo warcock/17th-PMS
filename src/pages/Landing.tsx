@@ -140,7 +140,7 @@ export default function Landing() {
           const open = (d.applications || []).find((a) => ['pending_review', 'interviewee'].includes(a.status))
           setApplicant(open ? { open: true, label: open.status_label } : { open: false, label: '' })
           setApplicantProfile(d.profile ?? null)
-          setNotice(applicantUpdateNotice(d))
+          setNotice(isPersonnel ? null : applicantUpdateNotice(d))
           setNoticeDismissed(false)
         } else {
           setApplicant(null)
@@ -152,7 +152,7 @@ export default function Landing() {
         if (alive) setApplicant(null)
       })
     return () => { alive = false }
-  }, [user])
+  }, [user, isPersonnel])
 
   // Personnel rank for the header chip · resolved from the linked personnel
   // record (RLS may hide it for low-privilege accounts — chip just omits it).

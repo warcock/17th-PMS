@@ -10,10 +10,10 @@ import {
   FtoChecklistTemplateRow, FtoChecklistTemplateItemRow, FtoCadetChecklistRow, FtoChecklistItemRow, FtoReportRow,
 } from '../types/fto'
 import { ReportModal } from './FtoReports'
-import { CadetListRow } from '../components/CadetListRow'
 import { groupFtoTasks, isFtoEvalItem } from '../lib/ftoGroups'
 import { useAutoProvisionChecklists, insertTemplateItems } from '../lib/ftoProvision'
 import { PageHeader, Modal, Field, EmptyState, GlideSelect } from '../components/ui'
+import { PersonnelPicker } from '../components/PersonnelPicker'
 import { formatDate } from '../lib/seed'
 import { Plus, Trash2, Pencil, Lock, GraduationCap } from 'lucide-react'
 import SpringCheck from '../components/SpringCheck'
@@ -33,7 +33,6 @@ export default function FtoChecklists() {
   const canAdminTemplates = can('settings.manage')
 
   const [selectedCadet, setSelectedCadet] = useState<string>('')
-  const [cadetQuery, setCadetQuery] = useState('')
   const [searchParams] = useSearchParams()
   const [editingTemplate, setEditingTemplate] = useState<FtoChecklistTemplateRow | 'new' | null>(null)
   const [warnOpen, setWarnOpen] = useState(false)
@@ -46,27 +45,25 @@ export default function FtoChecklists() {
   const [reportPending, setReportPending] = useState<Record<string, boolean>>({})
 
   // active cadets + graduated ex-cadets (their training files stay viewable)
+  // · only Active personnel are listed — resigned/terminated/LOA/etc are hidden
   // · sorted in-training first, then alphabetically
   const cadets = useMemo(() => {
     if (!db) return []
     const gradIds = new Set(db.cadetRecords.filter((c) => c.graduated).map((c) => c.personnelId))
     return db.personnel
-      .filter((p) => p.kind === 'cadet' || gradIds.has(p.id))
+      .filter((p) => (p.kind === 'cadet' || gradIds.has(p.id)) && p.status === 'Active')
       .sort((a, b) => Number(gradIds.has(a.id)) - Number(gradIds.has(b.id)) || a.fullName.localeCompare(b.fullName))
   }, [db])
 
-  // search + split into in-training / graduated groups for the picker panel
+  // split into in-training / graduated groups for the register picker
+  // (the picker applies its own search filter)
   const cadetGroups = useMemo(() => {
-    const q = cadetQuery.trim().toLowerCase()
     const gradIds = new Set((db?.cadetRecords || []).filter((c) => c.graduated).map((c) => c.personnelId))
-    const match = (p: (typeof cadets)[number]) =>
-      !q || p.fullName.toLowerCase().includes(q) ||
-      (p.callsign || '').toLowerCase().includes(q) ||
-      (p.rank || '').toLowerCase().includes(q)
-    const active = cadets.filter((p) => !gradIds.has(p.id) && match(p))
-    const grads = cadets.filter((p) => gradIds.has(p.id) && match(p))
-    return { active, grads }
-  }, [cadets, cadetQuery, db])
+    return {
+      active: cadets.filter((p) => !gradIds.has(p.id)),
+      grads: cadets.filter((p) => gradIds.has(p.id)),
+    }
+  }, [cadets, db])
 
   // deep link: /fto-checklists?cadet=<id> preselects a cadet (e.g. from a dossier)
   useEffect(() => {
@@ -223,45 +220,25 @@ export default function FtoChecklists() {
               <div className="eyebrow">Personnel</div>
               <span className="text-[11px] text-muted">{cadetGroups.active.length + cadetGroups.grads.length} cadets</span>
             </div>
-            <input
-              className="input mb-3"
-              placeholder="Search name, callsign, rank…"
-              value={cadetQuery}
-              onChange={(e) => setCadetQuery(e.target.value)}
-            />
             {cadets.length === 0 ? (
               <div className="text-[13px] text-muted px-1">No cadets on record.</div>
-            ) : cadetGroups.active.length + cadetGroups.grads.length === 0 ? (
-              <div className="text-[13px] text-muted px-1">No cadets match “{cadetQuery}”.</div>
             ) : (
-              <div data-lenis-prevent className="space-y-4 max-h-[70vh] overflow-y-auto pr-1 overscroll-contain">
-                {([
-                  ['In training', cadetGroups.active],
-                  ['Graduated', cadetGroups.grads],
-                ] as const).map(([label, list]) => list.length === 0 ? null : (
-                  <div key={label}>
-                    <div className="text-[10px] font-semibold uppercase tracking-micro text-muted px-1 mb-1.5">
-                      {label} · {list.length}
-                    </div>
-                    <div className="space-y-2">
-                      {list.map((c) => {
-                        const cl = checklists.rows.find((x) => x.cadet_id === c.id)
-                        const its = cl ? items.rows.filter((i) => i.checklist_id === cl.id && !isFtoEvalItem(i)) : []
-                        const cnt = its.filter((i) => i.completed).length
-                        return (
-                          <CadetListRow
-                            key={c.id}
-                            p={c}
-                            meta={cl ? `${cnt}/${its.length} tasks` : 'No checklist'}
-                            selected={selectedCadet === c.id}
-                            onSelect={() => { setSelectedCadet(c.id); setSessionReportId(''); setReportPending({}) }}
-                          />
-                        )
-                      })}
-                    </div>
-                  </div>
-                ))}
-              </div>
+              <PersonnelPicker
+                people={cadets}
+                groups={[
+                  { title: 'In training', people: cadetGroups.active },
+                  { title: 'Graduated', people: cadetGroups.grads },
+                ]}
+                value={selectedCadet}
+                onChange={(id) => { if (id) { setSelectedCadet(id); setSessionReportId(''); setReportPending({}) } }}
+                meta={(c) => {
+                  const cl = checklists.rows.find((x) => x.cadet_id === c.id)
+                  if (!cl) return 'No checklist'
+                  const its = items.rows.filter((i) => i.checklist_id === cl.id && !isFtoEvalItem(i))
+                  return `${its.filter((i) => i.completed).length}/${its.length} tasks`
+                }}
+                scrollClassName="max-h-[65vh]"
+              />
             )}
           </div>
         </div>

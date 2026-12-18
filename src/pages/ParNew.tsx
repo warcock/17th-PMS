@@ -46,10 +46,14 @@ export default function ParNew() {
   const presetType = (params.get('type') as ParType) || 'loa'
 
   const [type, setType] = useState<ParType>(presetType)
-  const [subjectId, setSubjectId] = useState('')
-  const [fields, setFields] = useState<Record<string, string>>({})
+  // deep link from the promotion monitor: ?subject=<id>&rank=<rank>&note=<snapshot>
+  const [subjectId, setSubjectId] = useState(() => params.get('subject') || '')
+  const [fields, setFields] = useState<Record<string, string>>(() => {
+    const rank = params.get('rank')
+    return rank ? { newRank: rank } : {} as Record<string, string>
+  })
   const [reason, setReason] = useState('')
-  const [comments, setComments] = useState('')
+  const [comments, setComments] = useState(() => params.get('note') || '')
   const [attachments, setAttachments] = useState<Array<{ name: string; size: string; uploadedAt: string; kind?: string }>>([])
   const [attKind, setAttKind] = useState('document')
   const [attName, setAttName] = useState('')

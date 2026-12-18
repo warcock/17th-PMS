@@ -5,17 +5,17 @@ import gsap from 'gsap'
 import { useDatabase } from '../lib/store'
 import { useAuth } from '../contexts/AuthContext'
 import {
-  personById, subdivisionsOf, leadershipOf, eventsFor, disciplineFor,
+  personById, personByRef, subdivisionsOf, leadershipOf, eventsFor, disciplineFor,
   parsFor, documentsFor, trainingFor, formatDate, todayISO,
 } from '../lib/seed'
 import {
   updatePersonnel, addCareerEvent, addDisciplinaryRecord, addDocument,
   addTrainingRecord, graduateCadet, addMember, removeMember,
-  appointLeader, removeLeader, createPar, issuedCallsigns,
+  appointLeader, removeLeader, issuedCallsigns,
 } from '../lib/actions'
 import {
   Personnel, CareerEventType, CAREER_EVENT_LABELS, PAR_TYPE_LABELS, ParType,
-  Subdivision, ROLE_LABELS, isRankLabel,
+  Subdivision, ROLE_LABELS, isRankLabel, SUBDIVISION_LEADER_TITLES,
 } from '../types'
 import { usePermissions } from '../lib/permissions'
 import { checkPersonnelAccess, insertModuleRow, useModuleTable } from '../lib/moduleDb'
@@ -25,7 +25,7 @@ import { supabase, isDevelopmentMode } from '../lib/supabase'
 import {
   CertificationsSection, PerformanceSection, LoaSection, HrNotesSection, AccessGrantsPanel,
 } from '../components/dossierSections'
-import { StatusChip, Field, Modal, Drawer, EmptyState, DefRow, GlideSelect, ComboOption } from '../components/ui'
+import { StatusChip, Field, Modal, Drawer, EmptyState, DefRow, GlideSelect, ComboOption, ScrollFade, SearchInput } from '../components/ui'
 import FuseButton from '../components/FuseButton'
 import {
   ArrowLeft, Pencil, Plus, FileText, GraduationCap, Network, Scale,
@@ -46,6 +46,74 @@ const SECTIONS: Array<{ id: Section; label: string; icon: any }> = [
   { id: 'documents', label: 'Documents', icon: FileText },
   { id: 'pars', label: 'Action requests', icon: Stamp },
 ]
+
+// ─── loading skeleton · mirrors the dossier sheet layout ─────────────────────
+
+function SkeletonBar({ className = '' }: { className?: string }) {
+  return <div className={`rounded bg-line/50 animate-pulse ${className}`} />
+}
+
+function DossierSkeleton() {
+  return (
+    <div className="fixed inset-0 z-40 bg-paper overflow-hidden" role="status" aria-label="Loading personnel file">
+      <div className="max-w-[1200px] mx-auto px-4 py-4 sm:px-6 sm:py-6 min-h-full flex flex-col">
+        <div className="flex items-center justify-between mb-5">
+          <SkeletonBar className="h-8 w-32" />
+          <SkeletonBar className="h-8 w-44" />
+        </div>
+        <div className="flex-1 bg-surface rounded-md border border-line overflow-hidden flex flex-col min-h-[70vh]">
+          {/* file header */}
+          <div className="px-4 sm:px-8 pt-7 pb-5 border-b border-line bg-ivory/60 flex items-start gap-5">
+            <SkeletonBar className="w-[72px] h-[72px] rounded-full shrink-0" />
+            <div className="flex-1 space-y-2.5 min-w-0">
+              <SkeletonBar className="h-3 w-44" />
+              <SkeletonBar className="h-8 w-64 max-w-full" />
+              <SkeletonBar className="h-3 w-56" />
+            </div>
+            <SkeletonBar className="h-10 w-24 hidden sm:block" />
+          </div>
+          {/* index tabs */}
+          <div className="flex gap-2 px-4 sm:px-6 pt-3 border-b border-lineSoft bg-ivory/30">
+            {Array.from({ length: 8 }).map((_, i) => (
+              <SkeletonBar key={i} className="h-9 w-24 rounded-t-lg" />
+            ))}
+          </div>
+          {/* document body */}
+          <div className="flex-1 px-4 sm:px-8 py-7 grid grid-cols-1 lg:grid-cols-5 gap-8">
+            <div className="lg:col-span-3 space-y-6">
+              <div className="rounded-xl border border-lineSoft bg-ivory/40 p-6 space-y-3.5">
+                <SkeletonBar className="h-3 w-40" />
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <SkeletonBar key={i} className="h-3.5" />
+                ))}
+              </div>
+              <div className="rounded-xl border border-lineSoft bg-ivory/40 p-6 space-y-3">
+                <SkeletonBar className="h-3 w-32" />
+                {Array.from({ length: 3 }).map((_, i) => (
+                  <SkeletonBar key={i} className="h-3 w-2/3" />
+                ))}
+              </div>
+            </div>
+            <div className="lg:col-span-2 space-y-6">
+              <div className="rounded-xl border border-lineSoft bg-ivory/40 p-6 space-y-3">
+                <SkeletonBar className="h-3 w-28" />
+                {Array.from({ length: 5 }).map((_, i) => (
+                  <SkeletonBar key={i} className="h-3.5 w-4/5" />
+                ))}
+              </div>
+              <div className="rounded-xl border border-lineSoft bg-ivory/40 p-6 space-y-3">
+                <SkeletonBar className="h-3 w-36" />
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <SkeletonBar key={i} className="h-3 w-3/5" />
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
 
 // ─── small building blocks ───────────────────────────────────────────────────
 
@@ -105,7 +173,7 @@ function EditPersonnelDrawer({ open, onClose, onSaved, p }: { open: boolean; onC
       updatePersonnel(d, p.id, {
         callsign: form.callsign, fullName: form.fullName, rank: form.rank,
         position: form.position, joinDate: form.joinDate, status: form.status,
-        discord: form.discord, email: form.email, phone: form.phone,
+        discord: form.discord, discordId: form.discordId,
         notes: form.notes,
       })
     }, { actor: userProfile?.display_name || 'System', action: 'personnel.update', entity: 'personnel', entityId: p.id, summary: `Updated record for ${p.fullName}` })
@@ -162,9 +230,8 @@ function EditPersonnelDrawer({ open, onClose, onSaved, p }: { open: boolean; onC
               onChange={(v) => setForm({ ...form, status: v as any })}
             />
           </Field>
-          <Field label="Discord"><input className="input" value={form.discord} onChange={(e) => setForm({ ...form, discord: e.target.value })} /></Field>
-          <Field label="Email"><input className="input" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
-          <Field label="Phone"><input className="input" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></Field>
+          <Field label="Discord"><input className="input" value={form.discord} onChange={(e) => setForm({ ...form, discord: e.target.value })} placeholder="@username" /></Field>
+          <Field label="Discord ID" hint="Immutable user ID — right-click your Discord profile → Copy User ID"><input className="input font-mono" value={form.discordId} onChange={(e) => setForm({ ...form, discordId: e.target.value.replace(/\D/g, '') })} placeholder="e.g. 123456789012345678" /></Field>
         </div>
         <Field label="Internal notes"><textarea className="input min-h-[90px]" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></Field>
         <Field label="Source notes"><input className="input" value={form.sourceNotes} onChange={(e) => setForm({ ...form, sourceNotes: e.target.value })} /></Field>
@@ -337,13 +404,74 @@ function AddTrainingModal({ open, onClose, cadetId }: { open: boolean; onClose: 
 
 // ─── organization section ────────────────────────────────────────────────────
 
+// subdivision picker · same mini-register style as the personnel picker used
+// in the Subdivisions modals, scaled for the assignment forms
+
+function unitMark(name: string) {
+  const words = name.replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+/).filter(Boolean)
+  const pool = words.filter((w) => !['of', 'and', 'the', '&', 'unit', 'team'].includes(w.toLowerCase()))
+  const src = pool.length ? pool : words
+  return src.length === 0 ? '?' : src.slice(0, 2).map((w) => w[0]).join('').toUpperCase()
+}
+
+function SubdivisionPicker({ subs, value, onChange }: {
+  subs: Subdivision[]
+  value: string
+  onChange: (id: string) => void
+}) {
+  const [query, setQuery] = useState('')
+  const q = query.trim().toLowerCase()
+  const filtered = useMemo(
+    () => subs
+      .filter((s) => !q || `${s.name} ${s.description}`.toLowerCase().includes(q))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+    [subs, q]
+  )
+
+  return (
+    <div className="overflow-hidden rounded-md border border-line bg-surface">
+      <div className="border-b border-lineSoft px-2.5 py-2">
+        <SearchInput value={query} onChange={setQuery} placeholder="Search units…" className="w-full" />
+      </div>
+      <div className="max-h-[240px] overflow-y-auto" data-lenis-prevent>
+        {filtered.length === 0 ? (
+          <div className="px-3 py-6 text-center text-[12px] text-muted">No units match.</div>
+        ) : filtered.map((s) => {
+          const selected = s.id === value
+          const members = s.members.filter((m) => !m.endedOn).length
+          return (
+            <button
+              key={s.id}
+              type="button"
+              onClick={() => onChange(selected ? '' : s.id)}
+              className={`flex w-full items-center gap-2.5 px-3 py-1.5 text-left transition-colors ${selected ? 'bg-accentSoft' : 'hover:bg-ivory/60'}`}
+            >
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-lineSoft bg-ivory text-[10px] font-bold tracking-wide text-inkSoft">
+                {unitMark(s.name)}
+              </span>
+              <span className="min-w-0 flex-1 leading-tight">
+                <span className={`block truncate text-[12.5px] font-medium ${selected ? 'text-accent' : 'text-ink'}`}>{s.name}</span>
+                <span className="block truncate text-[10.5px] text-muted">{members} {members === 1 ? 'member' : 'members'}</span>
+              </span>
+              <StatusChip status={s.status} />
+            </button>
+          )
+        })}
+      </div>
+      <div className="border-t border-lineSoft px-3 py-1.5 text-[10.5px] text-muted tabular-nums">
+        {filtered.length} {filtered.length === 1 ? 'unit' : 'units'}{value ? ' · selection active' : ''}
+      </div>
+    </div>
+  )
+}
+
 function OrganizationSection({ p, db, canEdit }: { p: Personnel; db: any; canEdit: boolean }) {
   const { mutate } = useDatabase()
   const { userProfile } = useAuth()
   const [addSub, setAddSub] = useState('')
   const [addRole, setAddRole] = useState('Member')
   const [leaderSub, setLeaderSub] = useState('')
-  const [leaderTitle, setLeaderTitle] = useState('Commander')
+  const [leaderTitle, setLeaderTitle] = useState('Supervisor')
   const [addSubOpen, setAddSubOpen] = useState(false)
 
   const memberships = subdivisionsOf(db, p.id)
@@ -376,15 +504,9 @@ function OrganizationSection({ p, db, canEdit }: { p: Personnel; db: any; canEdi
         {addSubOpen && canEdit && (
           <div className="card p-4 mb-4 flex flex-wrap items-end gap-3">
             <Field label="Subdivision">
-              <GlideSelect
-                className="w-44"
-                placeholder="Select…"
-                options={db.subdivisions.map((s: Subdivision) => ({ value: s.id, label: s.name }))}
-                value={addSub}
-                onChange={setAddSub}
-              />
+              <div className="w-72"><SubdivisionPicker subs={db.subdivisions} value={addSub} onChange={setAddSub} /></div>
             </Field>
-            <Field label="Role">
+            <Field label="Position">
               <input className="input w-36" value={addRole} onChange={(e) => setAddRole(e.target.value)} placeholder="Member" />
             </Field>
             <button
@@ -427,18 +549,12 @@ function OrganizationSection({ p, db, canEdit }: { p: Personnel; db: any; canEdi
         {canEdit && (
           <div className="card p-4 mb-4 flex flex-wrap items-end gap-3">
             <Field label="Subdivision">
-              <GlideSelect
-                className="w-44"
-                placeholder="Select…"
-                options={db.subdivisions.map((s: Subdivision) => ({ value: s.id, label: s.name }))}
-                value={leaderSub}
-                onChange={setLeaderSub}
-              />
+              <div className="w-72"><SubdivisionPicker subs={db.subdivisions} value={leaderSub} onChange={setLeaderSub} /></div>
             </Field>
             <Field label="Title">
               <GlideSelect
                 className="w-44"
-                options={['Commander', 'Deputy Commander', 'Chief', 'Deputy Chief', 'Supervisor', 'Lead'].map((t) => ({ value: t, label: t }))}
+                options={[...SUBDIVISION_LEADER_TITLES].map((t) => ({ value: t, label: t }))}
                 value={leaderTitle}
                 onChange={setLeaderTitle}
               />
@@ -447,7 +563,7 @@ function OrganizationSection({ p, db, canEdit }: { p: Personnel; db: any; canEdi
               className="btn-primary btn-sm"
               disabled={!leaderSub}
               onClick={() => {
-                mutate((d) => appointLeader(d, leaderSub, p.id, leaderTitle), audit('subdivision.leader.appoint', `Appointed ${p.fullName} as ${leaderTitle}`))
+                mutate((d) => appointLeader(d, leaderSub, p.id, leaderTitle, userProfile?.display_name || null), audit('subdivision.leader.appoint', `Appointed ${p.fullName} as ${leaderTitle}`))
                 setLeaderSub('')
               }}
             >Appoint</button>
@@ -465,7 +581,7 @@ function OrganizationSection({ p, db, canEdit }: { p: Personnel; db: any; canEdi
                 {canEdit && (
                   <button
                     className="btn-ghost btn-sm text-brick"
-                    onClick={() => mutate((d) => removeLeader(d, subdivision.id, p.id, title), audit('subdivision.leader.remove', `Removed ${p.fullName} as ${title}`))}
+                    onClick={() => mutate((d) => removeLeader(d, subdivision.id, p.id, title, userProfile?.display_name || null), audit('subdivision.leader.remove', `Removed ${p.fullName} as ${title}`))}
                   >Remove</button>
                 )}
               </div>
@@ -507,7 +623,17 @@ export default function Dossier() {
   const ftoChecklists = useModuleTable<FtoCadetChecklistRow>('fto_cadet_checklists')
   const ftoItems = useModuleTable<FtoChecklistItemRow>('fto_checklist_items')
 
-  const p = db ? personById(db, id) : undefined
+  // Accepts internal id ('off-101'), bare badge ('101') or callsign.
+  const p = db ? personByRef(db, id) : undefined
+
+  // Canonicalise the URL to the badge/callsign so links never show 'off-…'.
+  useEffect(() => {
+    if (!p || !id) return
+    const canon = (p.callsign || '').trim()
+    if (canon && id !== canon) {
+      navigate(`/personnel/${encodeURIComponent(canon)}`, { replace: true })
+    }
+  }, [p, id, navigate])
 
   // Resolve record-level access (self / HR / IA / Lead Command / grants).
   useEffect(() => {
@@ -547,7 +673,6 @@ export default function Dossier() {
 
   const canEdit = hasPerm('personnel.edit') && (access?.edit ?? false)
   const canDisc = hasPerm('discipline.manage')
-  const canPar = hasPerm('par.submit')
 
   // opening choreography
   useEffect(() => {
@@ -639,7 +764,7 @@ export default function Dossier() {
     return () => window.removeEventListener('keydown', h)
   })
 
-  if (!db) return null
+  if (!db) return <DossierSkeleton />
   if (!p) {
     return (
       <div className="py-24 text-center">
@@ -649,11 +774,7 @@ export default function Dossier() {
   }
 
   if (access === null) {
-    return (
-      <div className="fixed inset-0 z-40 bg-paper flex items-center justify-center">
-        <div className="text-[12px] uppercase tracking-micro text-muted font-semibold">Checking record access…</div>
-      </div>
-    )
+    return <DossierSkeleton />
   }
 
   if (!access.view) {
@@ -775,8 +896,7 @@ export default function Dossier() {
                     {access.personal ? (
                       <>
                         <DefRow label="Discord" value={p.discord ? <span className="font-mono">{p.discord}</span> : '·'} />
-                        <DefRow label="Email" value={p.email || '·'} />
-                        <DefRow label="Phone" value={p.phone || '·'} />
+                        <DefRow label="Discord ID" value={p.discordId ? <span className="font-mono text-[12px]">{p.discordId}</span> : '·'} />
                       </>
                     ) : (
                       <div className="py-2 text-[12px] text-muted flex items-center gap-1.5">
@@ -903,17 +1023,6 @@ export default function Dossier() {
               <div>
                 <div className="flex items-center justify-between mb-5">
                   <div className="eyebrow">Personnel action requests</div>
-                  {canPar && (
-                    <button className="btn-primary btn-sm" onClick={() => {
-                      const type: ParType = 'loa'
-                      let parId = ''
-                      mutate((d) => { parId = createPar(d, { type, subjectId: p.id, requesterName: userProfile?.display_name || 'Staff', fields: {}, reason: '', comments: '', attachments: [], submit: false }).id },
-                        { actor: userProfile?.display_name || 'System', action: 'par.create', entity: 'pars', entityId: p.id, summary: `Drafted PAR for ${p.fullName}` })
-                      navigate(`/pars/${parId}?edit=1`)
-                    }}>
-                      <Plus size={13} /> New PAR
-                    </button>
-                  )}
                 </div>
                 {pars.length === 0 ? (
                   <EmptyState title="No action requests" sub="PARs concerning this file will be listed here." />
@@ -1065,6 +1174,7 @@ export default function Dossier() {
                 </div>
               </div>
             )}
+            <ScrollFade />
           </div>
         </div>
 

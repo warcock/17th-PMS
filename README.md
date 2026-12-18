@@ -46,15 +46,45 @@ Open http://localhost:5173, click **Enter demo workspace** on the sign-in screen
 
 ## Features
 
+### Personnel records
+
 - **Personnel archive** — folder-wall dossier browser (GSAP-choreographed) + searchable register view
 - **Dossiers** — personal record, assignment & units, career timeline, disciplinary record, documents, PARs, cadet training file
-- **PAR system** — LOA, transfer, resignation, promotion, demotion, termination (+ configurable "other") with draft → submitted → review → approved/rejected → completed lifecycle, approval history, attachments, and controlled completion that updates personnel records and career timelines
-- **Cadets** — training records, FTO assignment, graduation that converts the record to sworn officer while preserving history
-- **Subdivisions** — membership and leadership tracked as independent records
-- **Disciplinary register** — warnings, strikes, suspensions, IA cases with severity/status/appeals
+- **Resigned personnel & cadet graduates** — archived records preserved with full history
+- **Subdivisions** — membership and leadership tracked as independent records with needs-leader detection
+
+### Personnel Action Requests (PARs)
+
+- Request types: LOA, transfer, resignation, promotion, demotion, termination (+ configurable "other")
+- Full lifecycle: draft → submitted → review → approved/rejected → completed
+- Approval history, attachments, decision notes, and controlled completion that updates personnel records and career timelines
+
+### Recruitment pipeline
+
+- **Public application** (`/apply`) — Discord-verified applications with animated submission, applicant self-service dashboard (`/recruitment`)
+- **Application review** — dossier view per applicant with Discord profile, application history, and reapplication restrictions
+- **Stage-gated decisions** — accept → interview → pass/fail, each with optional notes and a message saved to the applicant's dashboard (+ Discord DM when enabled)
+- **Interview outcomes** — pass converts the applicant to a trainee and queues them for field training; fail issues a timed reapplication blacklist
+- **Blacklist** — reapplication restrictions with eligible-on dates, early lifts, and permanent bans
+- **Trainee list** — waiting-time tracking, timezone-aware scheduling, FTO assignment
+- **Cadet program** — training records, progress, callsign issuance (601–615), graduation to sworn officer with history preserved
+- **FTO checklists & reports** — field-training officer evaluation workflows
+- **Practice tests** — cadet exam/quiz administration
+- **Recruitment calendar** — shared week view of interviews & academy events with host, location, and attendee RSVP; visible to approved applicants and staff
+
+### Department operations
+
 - **Dashboard** — editorial command overview: ledger stats, rank distribution, subdivision strength, pending PARs, recent activity
+- **Disciplinary register** — warnings, strikes, suspensions, IA cases with severity/status/appeals
+- **Career & activity register** — full timestamped personnel event history
+- **Trooper SOPs & resource guide** — published department documentation
 - **Audit log** — append-only record of administrative changes
+
+### Platform
+
 - **Roles** — viewer / supervisor / command / admin with granular permissions enforced by Supabase RLS
+- **Discord integration** — OAuth sign-in for staff and applicants, membership verification, applicant DMs
+- **Demo mode** — fully functional offline workspace seeded from the roster CSVs, persisted to `localStorage`
 
 ## Data import
 
@@ -69,8 +99,11 @@ src/
 ├── lib/          store (data layer), seed (import transform + lookups),
 │                 actions (domain mutations), supabaseStore (remote adapter)
 ├── pages/        Dashboard, PersonnelArchive, Dossier, Pars, ParNew,
-│                 ParDetail, Cadets, Subdivisions, Discipline, Career,
-│                 Audit, Settings, Login
+│                 ParDetail, Applications, ApplicationDossier, Recruitment,
+│                 RecruitmentCalendar, Trainees, Cadets, GraduatedCadets,
+│                 FtoChecklists, FtoReports, PracticeTests, Subdivisions,
+│                 Sops, Discipline, Career, Audit, Permissions, Settings,
+│                 Apply, Login, Landing
 └── types/        Domain model
 data/initial_import.json   Seed dataset from roster CSVs
 supabase_schema.sql        Full schema + RLS

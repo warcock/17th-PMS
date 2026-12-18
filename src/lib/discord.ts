@@ -121,6 +121,10 @@ function lastSeenKey(discordUserId: string): string {
  */
 export function applicantUpdateNotice(data: ApplicantDashboard): string | null {
   if (!data.ok || !data.profile?.discord_user_id) return null
+  // Linked ACTIVE personnel use the staff recruitment calendar — applicant-style
+  // "schedule updated" notices don't apply to them. Separated personnel
+  // (resigned/terminated) are applicants again, so notices resume for them.
+  if ((data.profile.personnel_id && !data.profile.personnel_separated) || data.eligibility?.reason === 'personnel') return null
   const uid = data.profile.discord_user_id
   const apps = data.applications || []
   const history = [...(data.history || [])].sort((a, b) => a.created_at.localeCompare(b.created_at))

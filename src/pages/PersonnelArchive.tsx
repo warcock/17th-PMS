@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import gsap from 'gsap'
 import { useDatabase } from '../lib/store'
 import { useAuth } from '../contexts/AuthContext'
@@ -7,6 +7,7 @@ import { PageHeader, StatusChip, SearchInput, Modal, Field, EmptyState, GlideSel
 import { Personnel, PersonnelStatus } from '../types'
 import { createPersonnel } from '../lib/actions'
 import { can, isRankLabel } from '../types'
+import { personnelPath } from '../lib/seed'
 import { LayoutGrid, List, Plus, UserRound } from 'lucide-react'
 
 // deterministic pseudo-random for organic stacking
@@ -17,7 +18,7 @@ function jitter(seed: string, min: number, max: number) {
 }
 
 // command bands · folders are grouped by rank structure
-const BANDS: { title: string; ranks: string[] }[] = [
+export const BANDS: { title: string; ranks: string[] }[] = [
   { title: 'Lead Command', ranks: ['Chief', 'Deputy Chief', 'Assistant Chief', 'Commander'] },
   { title: 'High Command', ranks: ['Captain', 'Lieutenant'] },
   { title: 'Supervisors', ranks: ['Sergeant', 'Corporal', 'Detective'] },
@@ -26,7 +27,7 @@ const BANDS: { title: string; ranks: string[] }[] = [
   { title: 'Troopers', ranks: ['Trooper', 'Officer'] },
 ]
 
-function bandIndex(rank: string) {
+export function bandIndex(rank: string) {
   const i = BANDS.findIndex((b) => b.ranks.includes(rank))
   return i === -1 ? BANDS.length : i // unknown ranks → trailing "Other" band
 }
@@ -93,7 +94,7 @@ export function FolderCard({ p, subs, selected, onSelect }: {
     )
   }
   return (
-    <Link to={`/personnel/${p.id}`} className={cls} style={style}>
+    <Link to={personnelPath(p)} className={cls} style={style}>
       {body}
     </Link>
   )
@@ -143,7 +144,7 @@ function NewPersonnelModal({ open, onClose, onCreated }: { open: boolean; onClos
   const { db, mutate } = useDatabase()
   const { userProfile } = useAuth()
   const [kind, setKind] = useState<'officer' | 'cadet'>('officer')
-  const [form, setForm] = useState({ callsign: '', fullName: '', rank: '', position: '', joinDate: '', discord: '', status: 'Active' as PersonnelStatus, notes: '' })
+  const [form, setForm] = useState({ callsign: '', fullName: '', rank: '', position: '', joinDate: '', discord: '', discordId: '', status: 'Active' as PersonnelStatus, notes: '' })
 
   const rankOptions: ComboOption[] = useMemo(
     () => db ? [...new Set(db.personnel.map((p) => p.rank).filter((r) => r && isRankLabel(r)))].sort().map((r) => ({ value: r, label: r })) : [],
@@ -163,13 +164,14 @@ function NewPersonnelModal({ open, onClose, onCreated }: { open: boolean; onClos
         joinDate: form.joinDate || null,
         status: kind === 'cadet' ? 'Active' : (form.status as PersonnelStatus),
         discord: form.discord,
+        discordId: form.discordId,
         notes: form.notes,
       })
       newId = rec.id
     }, { actor: userProfile?.display_name || 'System', action: 'personnel.create', entity: 'personnel', summary: `Created ${kind} record for ${form.fullName}` })
     onCreated(newId)
     onClose()
-    setForm({ callsign: '', fullName: '', rank: '', position: '', joinDate: '', discord: '', status: 'Active', notes: '' })
+    setForm({ callsign: '', fullName: '', rank: '', position: '', joinDate: '', discord: '', discordId: '', status: 'Active', notes: '' })
   }
 
   return (
@@ -200,7 +202,8 @@ function NewPersonnelModal({ open, onClose, onCreated }: { open: boolean; onClos
           />
         </Field>
         <Field label="Date joined"><input type="date" className="input" value={form.joinDate} onChange={(e) => setForm({ ...form, joinDate: e.target.value })} /></Field>
-        <Field label="Discord"><input className="input" value={form.discord} onChange={(e) => setForm({ ...form, discord: e.target.value })} /></Field>
+        <Field label="Discord"><input className="input" value={form.discord} onChange={(e) => setForm({ ...form, discord: e.target.value })} placeholder="@username" /></Field>
+        <Field label="Discord ID" hint="Immutable user ID — right-click profile → Copy User ID"><input className="input font-mono" value={form.discordId} onChange={(e) => setForm({ ...form, discordId: e.target.value.replace(/\D/g, '') })} placeholder="e.g. 123456789012345678" /></Field>
         {kind === 'officer' && (
           <Field label="Status">
             <GlideSelect
@@ -228,10 +231,11 @@ export default function PersonnelArchive() {
   const { db } = useDatabase()
   const { role } = useAuth()
   const navigate = useNavigate()
-  const [view, setView] = useState<'archive' | 'register'>('archive')
-  const [query, setQuery] = useState('')
+  const [params] = useSearchParams()
+  const [view, setView] = useState<'archive' | 'register'>(params.get('view') === 'register' ? 'register' : 'archive')
+  const [query, setQuery] = useState(params.get('q') || '')
   const [rankFilter, setRankFilter] = useState('')
-  const [statusFilter, setStatusFilter] = useState('')
+  const [statusFilter, setStatusFilter] = useState(params.get('status') || '')
   const [subFilter, setSubFilter] = useState('')
   const [modalOpen, setModalOpen] = useState(false)
   const wallRef = useRef<HTMLDivElement>(null)
@@ -244,7 +248,7 @@ export default function PersonnelArchive() {
     const match = (p: Personnel) => {
       // Separated personnel live only in the Resigned Personnel archive.
       if (p.status === 'Resigned' || p.status === 'Terminated') return false
-      if (q && !(`${p.fullName} ${p.callsign} ${p.rank} ${p.discord} ${p.position}`.toLowerCase().includes(q))) return false
+      if (q && !(`${p.fullName} ${p.callsign} ${p.rank} ${p.discord} ${p.discordId} ${p.position}`.toLowerCase().includes(q))) return false
       if (rankFilter && p.rank !== rankFilter) return false
       if (statusFilter && p.status !== statusFilter) return false
       if (subFilter) {
@@ -434,7 +438,7 @@ export default function PersonnelArchive() {
                     {group.people.map((p) => {
                       const subs = db.subdivisions.filter((s) => s.members.some((m) => m.personnelId === p.id && !m.endedOn)).map((s) => s.name)
                       return (
-                        <tr key={p.id} className="hover:bg-ivory/40 transition-colors cursor-pointer" onClick={() => navigate(`/personnel/${p.id}`)}>
+                        <tr key={p.id} className="hover:bg-ivory/40 transition-colors cursor-pointer" onClick={() => navigate(personnelPath(p))}>
                           <td className="td">
                             <div className="flex items-center gap-3">
                               <div className="w-8 h-8 rounded-full bg-ivory border border-lineSoft flex items-center justify-center">

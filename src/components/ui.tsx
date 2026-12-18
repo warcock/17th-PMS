@@ -1,9 +1,44 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { X, Search, Inbox } from 'lucide-react'
+import { X, Search, Inbox, ChevronDown } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { PersonnelStatus, ParStatus, Severity, DisciplineStatus } from '../types'
 import GlideSelectMenu from './GlideSelect'
+
+// ─── Scroll lock · freeze the page behind overlays ───────────────────────────
+// Drawer/Modal content scrolls internally; the page behind must not move.
+// Lenis (window smooth scroll) is stopped via the instance exposed in App.tsx;
+// body overflow covers native scroll when Lenis is absent (reduced motion).
+
+let scrollLocks = 0
+
+function pageScroller() {
+  return (window as unknown as { __lenis?: { stop: () => void; start: () => void } }).__lenis
+}
+
+function lockPageScroll() {
+  if (scrollLocks++ > 0) return
+  pageScroller()?.stop()
+  const sbw = window.innerWidth - document.documentElement.clientWidth
+  document.body.style.overflow = 'hidden'
+  if (sbw) document.body.style.paddingRight = `${sbw}px`
+}
+
+function unlockPageScroll() {
+  if (scrollLocks <= 0) return
+  if (--scrollLocks > 0) return
+  pageScroller()?.start()
+  document.body.style.overflow = ''
+  document.body.style.paddingRight = ''
+}
+
+function useScrollLock(open: boolean) {
+  useEffect(() => {
+    if (!open) return
+    lockPageScroll()
+    return unlockPageScroll
+  }, [open])
+}
 
 // ─── Page header ─────────────────────────────────────────────────────────────
 
@@ -154,6 +189,7 @@ export function Modal({
   children: React.ReactNode
   wide?: boolean
 }) {
+  useScrollLock(open)
   useEffect(() => {
     const h = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
     if (open) window.addEventListener('keydown', h)
@@ -178,6 +214,7 @@ export function Modal({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 6, scale: 0.99 }}
             transition={{ duration: 0.15, ease: 'easeOut' }}
+            data-lenis-prevent
             className={`relative w-full ${wide ? 'max-w-2xl' : 'max-w-md'} bg-surface rounded-md shadow-dossier border border-line max-h-[88vh] flex flex-col`}
           >
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-line">
@@ -186,7 +223,10 @@ export function Modal({
                 <X size={16} />
               </button>
             </div>
-            <div data-lenis-prevent className="overflow-y-auto px-5 py-4">{children}</div>
+            <div data-lenis-prevent className="overflow-y-auto px-5 py-4">
+              {children}
+              <ScrollFade />
+            </div>
           </motion.div>
         </motion.div>
       )}
@@ -210,6 +250,7 @@ export function Drawer({
   wide?: boolean
   children: React.ReactNode
 }) {
+  useScrollLock(open)
   return createPortal(
     <AnimatePresence>
       {open && (
@@ -220,6 +261,7 @@ export function Drawer({
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
             transition={{ type: 'spring', stiffness: 380, damping: 36 }}
+            data-lenis-prevent
             className={`absolute right-0 top-0 h-full w-full ${wide ? 'max-w-2xl' : 'max-w-md'} bg-surface shadow-dossier flex flex-col`}
           >
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-line">
@@ -228,12 +270,64 @@ export function Drawer({
                 <X size={16} />
               </button>
             </div>
-            <div data-lenis-prevent className="flex-1 overflow-y-auto px-5 py-4">{children}</div>
+            <div data-lenis-prevent className="flex-1 overflow-y-auto px-5 py-4">
+              {children}
+              <ScrollFade />
+            </div>
           </motion.div>
         </motion.div>
       )}
     </AnimatePresence>,
     document.body,
+  )
+}
+
+// ─── Scroll fade · bottom-edge tease while more content sits below ───────────
+// Drop as the last child inside a vertically scrollable container. It finds
+// the nearest scrollable ancestor, stays pinned to the bottom edge while
+// content remains hidden below, and disappears at the end of the scroll.
+
+export function ScrollFade({ from = 'from-surface' }: { from?: string }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [show, setShow] = useState(false)
+
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    // nearest ancestor that is actually a vertical scroll container —
+    // walking past non-scrollable wrappers matters: a fitting drawer body
+    // would otherwise match the page scroller and tease forever
+    let sc: HTMLElement | null = el.parentElement
+    while (sc) {
+      const oy = getComputedStyle(sc).overflowY
+      if (oy === 'auto' || oy === 'scroll') break
+      sc = sc.parentElement
+    }
+    if (!sc) return
+    const scrollEl = sc
+    const update = () => setShow(scrollEl.scrollTop + scrollEl.clientHeight < scrollEl.scrollHeight - 8)
+    update()
+    scrollEl.addEventListener('scroll', update, { passive: true })
+    const ro = new ResizeObserver(update)
+    ro.observe(scrollEl)
+    const mo = new MutationObserver(update)
+    mo.observe(scrollEl, { childList: true, subtree: true, characterData: true })
+    return () => {
+      scrollEl.removeEventListener('scroll', update)
+      ro.disconnect()
+      mo.disconnect()
+    }
+  }, [])
+
+  if (!show) return <div ref={ref} className="h-0" aria-hidden />
+  return (
+    <div ref={ref} className="sticky bottom-0 z-30 h-0 pointer-events-none" aria-hidden>
+      <div className={`absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t ${from} to-transparent`}>
+        <div className="absolute inset-x-0 -top-4 flex justify-center">
+          <ChevronDown size={14} className="text-muted animate-bounce" />
+        </div>
+      </div>
+    </div>
   )
 }
 
