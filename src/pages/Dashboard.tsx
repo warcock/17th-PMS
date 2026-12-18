@@ -457,13 +457,9 @@ export default function Dashboard() {
   const canSeeRecruitment = can('applications.view') || can('trainees.view') || can('cadets.manage')
   const canSeeDiscipline = can('discipline.view')
 
-  // Sparse-dashboard detection · when the recruitment pipeline widget is
-  // hidden and there's no recent activity to fill the page, pull
-  // "Department organization" up into the right rail so it isn't stranded at
-  // the bottom under a mostly-empty main grid.
+  // "Department organization" lives at the bottom of the right rail, under
+  // the latest disciplinary entries.
   const showOrg = canSeePersonnel && !!org
-  const activityEmpty = !canSeePersonnel || actEvents.length === 0
-  const orgUpTop = showOrg && !(canSeeRecruitment && recruitment) && activityEmpty
 
   if (loading || !db || !stats) {
     return (
@@ -826,9 +822,6 @@ export default function Dashboard() {
             )}
           </section>
 
-          {/* Sparse dashboards pull the org chart up into the right rail */}
-          {orgUpTop && orgSection}
-
           {/* Recruitment overview */}
           {canSeeRecruitment && recruitment && (
             <section>
@@ -907,15 +900,11 @@ export default function Dashboard() {
               </div>
             </section>
           )}
-        </div>
-      </div>
 
-      {/* ── Lower section · organizational overview ── */}
-      {!orgUpTop && showOrg && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-6">
+          {/* Department organization · bottom of the right rail */}
           {orgSection}
         </div>
-      )}
+      </div>
     </div>
   )
 }

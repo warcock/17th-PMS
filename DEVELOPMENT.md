@@ -97,3 +97,31 @@
 - `src/lib/promotions.ts` — live eligibility engine: 14-day wait from latest `promotion` career event, next-rank vacancies from `vacant_positions`, active strikes (`Strike` actionType, Active/Appealed only), LOA/status gates; cadets/trainees/separated excluded. `visiblePathwayIndexes()` scopes pathways by role (supervisor → HC → command).
 - `src/components/PromotionMonitor.tsx` — `usePromotionMonitor()` hook + header medal button with eligible-count badge and grouped drawer; links to `/promotions` (`Promotions.tsx`) for filters, search, sort and per-personnel evaluation breakdown.
 - Promotion recommendations deep-link into `ParNew` (`?type=promotion&subject=&rank=&note=`); `ParDetail` revalidates pending promotion PARs live and flags members who became ineligible.
+
+## Field resource guide + officers test
+
+- `supabase_v6_field_reference_test.sql` — seeds the "Field Operations Reference" practice test (15 questions: case law, penal-code thresholds, 10-codes, Miranda, use-of-force levels). Apply after `supabase_v2_practice_tests.sql`.
+- `src/lib/fieldReference.ts` + `src/components/ResourceGuide.tsx` — case law (Garnier/Garner, Miranda, Mimms, Carroll, Maryland v. Wilson, Terry, Houghton), RS/PC/BRD continuum, speed limits, 10-codes, Miranda warnings, 5-level use-of-force, VCB/UTL/TVI/PIT, Code 0 statuses; live search.
+- `src/lib/practiceSeed.ts` — demo-mode seed for the same test.
+- `/resources` page (`src/pages/Resources.tsx`, `resources.view`) + Resource Guide tab inside Practice Tests.
+
+## Dashboard layout
+
+- Adaptive right rail: org chart pulls up under "Personnel hours" when recruitment is hidden and activity is empty; "Latest disciplinary entries" moved into the right rail under Recruitment pipeline; bottom org grid only renders when it has content.
+- `ui.tsx` — `useScrollLock`/`lockPageScroll` (counter-based) wired into `Drawer` + `Modal`; `window.__lenis` exposed in `App.tsx` so overlays stop Lenis smooth-scroll. `ScrollFade` now only teases real scroll containers and uses a content-peek fade + chevron instead of a text label.
+
+## Shared personnel picker
+
+- `src/components/PersonnelPicker.tsx` — register-style picker (search, banded groups, avatar/badge/rank/status rows) extracted from Subdivisions; reused by FTO Checklists/Reports cadet panels and the dossier's Assignment & units subdivision selects (`SubdivisionPicker`).
+- FTO cadet lists restricted to `status === 'Active'` — terminated/resigned/LOA/suspended cadets hidden from pickers, deep-links and checklist auto-provisioning.
+
+## Dossier badge URLs
+
+- `seed.ts` — `personByRef()` resolves internal id / callsign / bare badge; `personnelPath()` builds canonical `/personnel/<callsign>` links; `stripPersonnelPrefix()`.
+- `Dossier.tsx` canonicalizes the URL param via `navigate(replace)`; all dossier links across the app emit badge-number URLs.
+
+## Reapply after separation (v7)
+
+- `supabase_v7_reapply_after_separation.sql` — `personnel_is_separated()` (Resigned/Terminated only); `applicant_dashboard()`, `applicant_submit_application_service()` and `applicant_event_rsvp()` only apply the personnel block / stage-3 access while the linked record is active. Separated members get `personnel_separated` in the dashboard payload and flow through normal restriction eligibility (14-day blacklist still applies). Apply after `supabase_v4_applicant_schedule_stages.sql`.
+- `discord-auth` edge function — separated personnel get staff `user_profiles` link/role stripped (no bounce to the PMS); if a newer ACTIVE record exists for the same Discord identity (rehire), links are re-pointed to it. Deploy with `supabase functions deploy discord-auth`.
+- Client: `Recruitment.tsx`/`Apply.tsx`/`discord.ts` respect `personnel_separated` — separated members see the applicant dashboard and can reapply once eligible.
