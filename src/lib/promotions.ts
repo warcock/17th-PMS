@@ -14,12 +14,17 @@ export const PROMOTION_WAIT_DAYS = 14
 // 'Trooper' is treated as the junior rung (Trooper I) since the department
 // roster uses both labels for the entry grade.
 const LADDER = [
-  { key: 'trooper i', label: 'Trooper I', aliases: ['trooper i', 'trooper'] },
-  { key: 'trooper ii', label: 'Trooper II', aliases: ['trooper ii'] },
+  { key: 'trooper i', label: 'Trooper I', aliases: ['trooper i', 'trooper', 'trooper 1', 'trooper one'] },
+  { key: 'trooper ii', label: 'Trooper II', aliases: ['trooper ii', 'trooper 2', 'trooper two'] },
   { key: 'senior trooper', label: 'Senior Trooper', aliases: ['senior trooper'] },
+  { key: 'corporal', label: 'Corporal', aliases: ['corporal'] },
   { key: 'sergeant', label: 'Sergeant', aliases: ['sergeant'] },
   { key: 'lieutenant', label: 'Lieutenant', aliases: ['lieutenant'] },
   { key: 'captain', label: 'Captain', aliases: ['captain'] },
+  { key: 'commander', label: 'Commander', aliases: ['commander'] },
+  { key: 'deputy chief', label: 'Deputy Chief', aliases: ['deputy chief'] },
+  { key: 'assistant chief', label: 'Assistant Chief', aliases: ['assistant chief'] },
+  { key: 'chief', label: 'Chief', aliases: ['chief'] },
 ] as const
 
 export interface PromotionPathway {
@@ -39,6 +44,15 @@ export function rankIndex(rank: string): number {
   const r = (rank || '').trim().toLowerCase()
   if (!r) return -1
   return LADDER.findIndex((l) => l.key === r || (l.aliases as readonly string[]).includes(r))
+}
+
+/** Rank one rung above (+1) or below (-1) on the promotion ladder.
+ *  Null when the rank isn't on the ladder or there's no rung that way. */
+export function adjacentRank(rank: string, dir: 1 | -1 = 1): string | null {
+  const i = rankIndex(rank)
+  if (i < 0) return null
+  const j = i + dir
+  return j >= 0 && j < LADDER.length ? LADDER[j].label : null
 }
 
 const ROLE_RANK: Record<UserRole, number> = { viewer: 0, supervisor: 1, high_command: 2, command: 3, admin: 4 }

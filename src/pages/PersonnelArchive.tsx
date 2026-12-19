@@ -283,7 +283,7 @@ export default function PersonnelArchive() {
   }, [db, query, rankFilter, statusFilter, subFilter])
 
   const ranks = useMemo(() => db ? [...new Set(db.personnel.map((p) => p.rank).filter((r) => r && isRankLabel(r)))].sort() : [], [db])
-  const statuses = ['Active', 'LOA', 'Suspended', 'Inactive', 'Unknown']
+  const statuses = ['Active', 'LOA', 'Suspended', 'Inactive', 'Transferred', 'Unknown']
 
   // active subdivision names per personnel record
   const subMap = useMemo(() => {

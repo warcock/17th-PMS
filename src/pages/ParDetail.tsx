@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { useDatabase } from '../lib/store'
 import { useAuth } from '../contexts/AuthContext'
@@ -13,21 +13,23 @@ import {
 import { StatusChip, Field, Modal, EmptyState } from '../components/ui'
 import { useToast } from '../lib/toast'
 import FuseButton from '../components/FuseButton'
+import SignaturePad from '../components/SignaturePad'
 import {
   ArrowLeft, CheckCircle2, XCircle, HelpCircle, PlayCircle, Stamp,
   Paperclip, AlertTriangle, UserRound,
 } from 'lucide-react'
 
 const FIELD_LABELS: Record<string, string> = {
-  startDate: 'Start date', returnDate: 'Expected return', destination: 'Destination division',
+  startDate: 'Start date', returnDate: 'Expected return', destination: 'Department requesting transfer to',
   newRole: 'Requested role', effectiveDate: 'Proposed effective date', newRank: 'Proposed rank',
   supervisor: 'Recommending supervisor', performanceNotes: 'Performance notes',
   records: 'Record references', authority: 'Authority', approver: 'Approving authority',
   duration: 'Proposed duration', previousStatus: 'Previous status', details: 'Details',
+  sigSaspDecision: 'SASP Chief decision', sigBcsoDecision: 'BCSO Sheriff decision',
   reason: 'Reason',
 }
-// internal id fields stored for syncing · never shown as request details
-const HIDDEN_FIELDS = new Set(['reason', 'approverId', 'supervisorId'])
+// internal id fields + signature images · never shown as plain request details
+const HIDDEN_FIELDS = new Set(['reason', 'approverId', 'supervisorId', 'sigSasp', 'sigBcso'])
 
 const EVIDENCE_LABELS: Record<string, string> = {
   document: 'Document', discipline: 'Disciplinary', report: 'Report',
@@ -40,11 +42,24 @@ export default function ParDetail() {
   const { role, userProfile } = useAuth()
   const [note, setNote] = useState('')
   const [actionModal, setActionModal] = useState<null | 'info' | 'reject' | 'approve' | 'complete'>(null)
+  // transfer command-review signatures · only editable by reviewers, never the requester
+  const [sigSasp, setSigSasp] = useState('')
+  const [sigBcso, setSigBcso] = useState('')
+  const [sigSaspDecision, setSigSaspDecision] = useState('')
+  const [sigBcsoDecision, setSigBcsoDecision] = useState('')
   const toast = useToast()
   const loa = useModuleTable<LoaHistoryRow>('personnel_loa_history')
 
   const par = useMemo(() => db?.pars.find((p) => p.id === id), [db, id])
   const subject = par && db ? personById(db, par.subjectId) : undefined
+
+  // hydrate command-review signatures from the PAR fields
+  useEffect(() => {
+    setSigSasp(par?.fields.sigSasp || '')
+    setSigBcso(par?.fields.sigBcso || '')
+    setSigSaspDecision(par?.fields.sigSaspDecision || '')
+    setSigBcsoDecision(par?.fields.sigBcsoDecision || '')
+  }, [par?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Promotion PARs are revalidated against live eligibility · if the member
   // became ineligible after submission, flag it for the reviewer.
@@ -68,12 +83,23 @@ export default function ParDetail() {
   const isRequester = par.requesterName === actor
   const elevated = ELEVATED_PAR_TYPES.includes(par.type)
   // Requesters can never approve or reject their own PAR · another authorized
-  // reviewer must act, regardless of rank.
-  const selfReviewBlocked = isRequester
+  // reviewer must act, regardless of rank. Lead Command and admins are exempt ·
+  // command authority may sign off on their own requests.
+  const selfReviewBlocked = isRequester && role !== 'command' && role !== 'admin'
 
   const canReview = can(role, 'par.review') && ['submitted', 'under_review', 'info_requested'].includes(par.status)
   const canComplete = can(role, 'par.complete') && par.status === 'approved'
   const isDraft = par.status === 'draft'
+
+  // transfer command-review signatures persist per side the moment they're
+  // drawn or toggled · each authority's mark is saved independently
+  const canSignTransfers = par.type === 'transfer' && canReview && !selfReviewBlocked
+  const saveSigField = (key: string, value: string) => {
+    mutate((d) => {
+      const p = d.pars.find((x) => x.id === par.id)
+      if (p) p.fields = { ...p.fields, [key]: value }
+    })
+  }
 
   const act = (action: 'review_started' | 'info_requested' | 'approved' | 'rejected' | 'withdrawn', label: string) => {
     mutate((d) => { parTransition(d, par.id, action, actor, note) },
@@ -153,7 +179,7 @@ export default function ParDetail() {
               <StatusChip status={par.status} dot />
               {elevated && <span className="chip bg-amberSoft text-amber">Elevated</span>}
             </div>
-            <h1 className="font-serif text-[26px] font-semibold tracking-tight">{PAR_TYPE_LABELS[par.type]}</h1>
+            <h1 className="font-display text-[26px] font-semibold tracking-tight">{PAR_TYPE_LABELS[par.type]}</h1>
             <div className="text-[12.5px] text-muted mt-1.5">
               Subject: {subject ? <Link to={personnelPath(subject)} className="link">{subject.fullName} (#{subject.callsign})</Link> : '·'}
               {' · '}Requester: {par.requesterName}
@@ -213,6 +239,70 @@ export default function ParDetail() {
                 </div>
               )}
             </section>
+
+            {/* command review · transfer PARs · reviewers only */}
+            {canSignTransfers && (
+              <section>
+                <div className="eyebrow mb-1">Section 4 – Command review</div>
+                <p className="text-[11.5px] text-muted mb-3">Sign on behalf of each command authority · each signature is saved as soon as it's drawn.</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {([
+                    { title: 'SASP Chief', agency: 'Current department', sigKey: 'sigSasp', decKey: 'sigSaspDecision', sig: sigSasp, setSig: setSigSasp, dec: sigSaspDecision, setDec: setSigSaspDecision },
+                    { title: 'BCSO Sheriff', agency: 'Receiving department', sigKey: 'sigBcso', decKey: 'sigBcsoDecision', sig: sigBcso, setSig: setSigBcso, dec: sigBcsoDecision, setDec: setSigBcsoDecision },
+                  ]).map((s) => (
+                    <div key={s.title} className="rounded-md border border-lineSoft p-3 space-y-2.5">
+                      <div>
+                        <div className="text-[12px] font-semibold text-ink">{s.title}</div>
+                        <div className="text-[10.5px] text-muted">{s.agency} command approval</div>
+                      </div>
+                      <div className="flex gap-1.5">
+                        {['Approved', 'Denied'].map((d) => (
+                          <button
+                            key={d}
+                            type="button"
+                            onClick={() => {
+                              const v = s.dec === d ? '' : d
+                              s.setDec(v)
+                              saveSigField(s.decKey, v)
+                            }}
+                            className={`px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors ${
+                              s.dec === d
+                                ? d === 'Approved' ? 'bg-sageSoft text-sage border-sage/30' : 'bg-brickSoft text-brick border-brick/30'
+                                : 'border-line text-muted hover:text-ink'
+                            }`}
+                          >
+                            {d}
+                          </button>
+                        ))}
+                      </div>
+                      <SignaturePad
+                        label="Signature"
+                        value={s.sig}
+                        onChange={(v) => { s.setSig(v); saveSigField(s.sigKey, v) }}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* command signatures · transfer PARs */}
+            {par.type === 'transfer' && (par.fields.sigSasp || par.fields.sigBcso) && (
+              <section>
+                <div className="eyebrow mb-3">Command review signatures</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {([
+                    { title: 'SASP Chief', img: par.fields.sigSasp, dec: par.fields.sigSaspDecision },
+                    { title: 'BCSO Sheriff', img: par.fields.sigBcso, dec: par.fields.sigBcsoDecision },
+                  ]).map((s) => (
+                    <div key={s.title} className="rounded-md border border-lineSoft bg-white p-2">
+                      {s.img ? <img src={s.img} alt={`${s.title} signature`} className="h-20 w-full object-contain" /> : <div className="h-20 flex items-center justify-center text-[11px] text-muted">No signature</div>}
+                      <div className="text-center text-[11px] text-muted mt-1">{s.title}{s.dec ? ` · ${s.dec}` : ''}</div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
 
             {/* supporting evidence */}
             <section>
@@ -342,7 +432,7 @@ export default function ParDetail() {
             </p>
             <div className="rounded-lg bg-ivory/60 border border-lineSoft px-4 py-3 text-[12.5px] text-inkSoft">
               {par.type === 'loa' && '→ Status set to LOA; leave + return events recorded.'}
-              {par.type === 'transfer' && '→ Subdivision memberships ended; added to destination.'}
+              {par.type === 'transfer' && '→ Status set to Transferred; all subdivision memberships and leadership ended.'}
               {par.type === 'resignation' && '→ Status set to Resigned; record moves to the archive (preserved, not deleted).'}
               {par.type === 'promotion' && '→ Rank updated; promotion event recorded.'}
               {par.type === 'demotion' && '→ Rank updated; demotion event recorded.'}

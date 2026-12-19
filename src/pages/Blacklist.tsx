@@ -61,9 +61,9 @@ export default function Blacklist() {
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6 max-w-2xl">
-        <div className="card p-4"><div className="text-[11px] uppercase tracking-micro text-muted">Active / permanent restrictions</div><div className="font-serif text-[26px] font-semibold text-brick mt-1">{counts.active + counts.permanent}</div></div>
-        <div className="card p-4"><div className="text-[11px] uppercase tracking-micro text-muted">Eligible to reapply</div><div className="font-serif text-[26px] font-semibold text-sage mt-1">{counts.eligible}</div></div>
-        <div className="card p-4"><div className="text-[11px] uppercase tracking-micro text-muted">Expired / lifted</div><div className="font-serif text-[26px] font-semibold text-muted mt-1">{counts.expired}</div></div>
+        <div className="card p-4"><div className="text-[11px] uppercase tracking-micro text-muted">Active / permanent restrictions</div><div className="font-display text-[26px] font-semibold text-brick mt-1">{counts.active + counts.permanent}</div></div>
+        <div className="card p-4"><div className="text-[11px] uppercase tracking-micro text-muted">Eligible to reapply</div><div className="font-display text-[26px] font-semibold text-sage mt-1">{counts.eligible}</div></div>
+        <div className="card p-4"><div className="text-[11px] uppercase tracking-micro text-muted">Expired / lifted</div><div className="font-display text-[26px] font-semibold text-muted mt-1">{counts.expired}</div></div>
       </div>
 
       <div className="sticky top-12 z-20 -mx-4 px-4 py-3 mb-5 bg-paper border-b border-lineSoft flex flex-wrap items-center gap-3 sm:-mx-6 sm:px-6">

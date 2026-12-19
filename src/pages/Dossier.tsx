@@ -9,12 +9,12 @@ import {
   parsFor, documentsFor, trainingFor, formatDate, todayISO,
 } from '../lib/seed'
 import {
-  updatePersonnel, addCareerEvent, addDisciplinaryRecord, addDocument,
+  updatePersonnel, addCareerEvent, addDisciplinaryRecord, addDocument, removeDocument, removePar,
   addTrainingRecord, graduateCadet, addMember, removeMember,
   appointLeader, removeLeader, issuedCallsigns,
 } from '../lib/actions'
 import {
-  Personnel, CareerEventType, CAREER_EVENT_LABELS, PAR_TYPE_LABELS, ParType,
+  Personnel, CareerEventType, CAREER_EVENT_LABELS, PAR_TYPE_LABELS, ParType, PersonnelDocument, PersonnelActionRequest,
   Subdivision, ROLE_LABELS, isRankLabel, SUBDIVISION_LEADER_TITLES,
 } from '../types'
 import { usePermissions } from '../lib/permissions'
@@ -25,11 +25,13 @@ import { supabase, isDevelopmentMode } from '../lib/supabase'
 import {
   CertificationsSection, PerformanceSection, LoaSection, HrNotesSection, AccessGrantsPanel,
 } from '../components/dossierSections'
-import { StatusChip, Field, Modal, Drawer, EmptyState, DefRow, GlideSelect, ComboOption, ScrollFade, SearchInput } from '../components/ui'
+import { StatusChip, Field, Modal, Drawer, EmptyState, DefRow, GlideSelect, ComboOption, ScrollFade, SearchInput, ConfirmDialog } from '../components/ui'
 import FuseButton from '../components/FuseButton'
+import DisciplineForm, { DisciplineFormValues, severityForPenalty } from '../components/DisciplineForm'
+import StrikeDocument from '../components/StrikeDocument'
 import {
   ArrowLeft, Pencil, Plus, FileText, GraduationCap, Network, Scale,
-  History, Stamp, ShieldCheck, Paperclip, Award, Star, Umbrella, Lock, UserX,
+  History, Stamp, ShieldCheck, Paperclip, Award, Star, Umbrella, Lock, UserX, ExternalLink, Trash2,
 } from 'lucide-react'
 
 type Section = 'overview' | 'career' | 'organization' | 'discipline' | 'documents' | 'pars' | 'cadet'
@@ -121,7 +123,7 @@ function Avatar({ name, size = 64 }: { name: string; size?: number }) {
   const initials = name.split(' ').map((n) => n[0]).filter(Boolean).slice(0, 2).join('').toUpperCase()
   return (
     <div
-      className="rounded-full bg-navyDeep text-cream font-serif font-semibold flex items-center justify-center shrink-0 border-2 border-sand"
+      className="rounded-full bg-navyDeep text-cream font-display font-semibold flex items-center justify-center shrink-0 border-2 border-sand"
       style={{ width: size, height: size, fontSize: size * 0.36 }}
     >
       {initials || '?'}
@@ -295,48 +297,44 @@ function AddEventModal({ open, onClose, personnelId, pars }: { open: boolean; on
 }
 
 function AddDisciplineModal({ open, onClose, personnelId, issuedBy }: { open: boolean; onClose: () => void; personnelId: string; issuedBy: string }) {
-  const { mutate } = useDatabase()
+  const { db, mutate } = useDatabase()
   const { userProfile } = useAuth()
-  const [f, setF] = useState({ actionType: 'Written Warning', severity: 'Moderate', issuedOn: todayISO(), description: '', notes: '', status: 'Active' })
-  const submit = () => {
-    if (!f.description.trim()) return
-    mutate((d) => addDisciplinaryRecord(d, { ...f, personnelId, severity: f.severity as any, status: f.status as any, issuedBy: userProfile?.display_name || issuedBy }),
-      { actor: userProfile?.display_name || 'System', action: 'discipline.add', entity: 'disciplinary_records', entityId: personnelId, summary: `Recorded ${f.actionType}` })
-    onClose(); setF({ actionType: 'Written Warning', severity: 'Moderate', issuedOn: todayISO(), description: '', notes: '', status: 'Active' })
+  const personnel = db?.personnel.find((p) => p.id === personnelId) || null
+  // issued-by line matches the strike document: display name + callsign
+  const issuer = db?.personnel.find((p) => p.id === userProfile?.personnel_id)
+  const issuerLabel = [userProfile?.display_name || issuedBy, issuer?.callsign].filter(Boolean).join(' ')
+  const approverOptions = (db?.personnel || [])
+    .filter((p) => !['Resigned', 'Terminated'].includes(p.status))
+    .map((p) => ({ value: p.fullName, label: `${p.fullName} (#${p.callsign})` }))
+  const submit = (v: DisciplineFormValues) => {
+    mutate((d) => addDisciplinaryRecord(d, {
+      personnelId,
+      actionType: v.actionType,
+      severity: severityForPenalty(v.actionType),
+      description: v.reason,
+      issuedBy: issuerLabel || 'Staff',
+      issuedOn: v.issuedOn || todayISO(),
+      status: 'Active',
+      classification: v.classification,
+      incidentDate: v.incidentDate || undefined,
+      approvedBy: v.approvedBy,
+      expiresOn: v.expiresOn || undefined,
+    }),
+      { actor: userProfile?.display_name || 'System', action: 'discipline.add', entity: 'disciplinary_records', entityId: personnelId, summary: `Recorded ${v.actionType}` })
+    onClose()
   }
   return (
     <Modal open={open} onClose={onClose} title="New disciplinary entry">
-      <div className="space-y-4">
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Action type">
-            <GlideSelect
-              options={['Verbal Warning', 'Written Warning', 'Strike', 'Suspension', 'IA Case', 'Other'].map((s) => ({ value: s, label: s }))}
-              value={f.actionType}
-              onChange={(v) => setF({ ...f, actionType: v })}
-            />
-          </Field>
-          <Field label="Severity">
-            <GlideSelect
-              options={['Minor', 'Moderate', 'Major', 'Critical'].map((s) => ({ value: s, label: s }))}
-              value={f.severity}
-              onChange={(v) => setF({ ...f, severity: v as any })}
-            />
-          </Field>
-          <Field label="Date"><input type="date" className="input" value={f.issuedOn} onChange={(e) => setF({ ...f, issuedOn: e.target.value })} /></Field>
-          <Field label="Status">
-            <GlideSelect
-              options={['Active', 'Appealed', 'Resolved', 'Overturned', 'Expired'].map((s) => ({ value: s, label: s }))}
-              value={f.status}
-              onChange={(v) => setF({ ...f, status: v as any })}
-            />
-          </Field>
-        </div>
-        <Field label="Description"><textarea className="input min-h-[80px]" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} placeholder="What occurred…" /></Field>
-        <Field label="Notes"><input className="input" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
-        <div className="flex justify-end gap-2"><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" onClick={submit} disabled={!f.description.trim()}>Record</button></div>
-      </div>
+      <DisciplineForm personnel={personnel} issuedBy={issuerLabel} approverOptions={approverOptions} onSubmit={submit} onCancel={onClose} />
     </Modal>
   )
+}
+
+const openDocument = async (d: PersonnelDocument) => {
+  if (!d.filePath || isDevelopmentMode) return
+  const { data, error } = await supabase.storage.from('personnel-docs').createSignedUrl(d.filePath, 120)
+  if (data?.signedUrl) window.open(data.signedUrl, '_blank', 'noopener')
+  else alert(error?.message || 'Could not open this document.')
 }
 
 function AddDocumentModal({ open, onClose, personnelId }: { open: boolean; onClose: () => void; personnelId: string }) {
@@ -344,15 +342,29 @@ function AddDocumentModal({ open, onClose, personnelId }: { open: boolean; onClo
   const { userProfile } = useAuth()
   const fileRef = useRef<HTMLInputElement>(null)
   const [f, setF] = useState({ name: '', kind: 'document' as any, notes: '', size: '·' })
+  const [file, setFile] = useState<File | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
   const pick = (file: File | undefined) => {
     if (!file) return
+    setFile(file)
     setF((x) => ({ ...x, name: file.name, size: file.size > 1048576 ? `${(file.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(file.size / 1024))} KB` }))
   }
-  const submit = () => {
-    if (!f.name.trim()) return
-    mutate((d) => addDocument(d, personnelId, f.name, f.kind, f.size, f.notes),
+  const submit = async () => {
+    if (!f.name.trim() || busy) return
+    let filePath = ''
+    if (file && !isDevelopmentMode) {
+      setBusy(true); setErr('')
+      const ext = file.name.includes('.') ? file.name.split('.').pop() : 'bin'
+      filePath = `${personnelId}/${crypto.randomUUID()}.${ext}`
+      const { error } = await supabase.storage.from('personnel-docs')
+        .upload(filePath, file, { contentType: file.type || 'application/octet-stream' })
+      setBusy(false)
+      if (error) { setErr(`Upload failed: ${error.message}`); return }
+    }
+    mutate((d) => addDocument(d, personnelId, f.name, f.kind, f.size, f.notes, filePath),
       { actor: userProfile?.display_name || 'System', action: 'document.add', entity: 'personnel_documents', entityId: personnelId, summary: `Attached ${f.name}` })
-    onClose(); setF({ name: '', kind: 'document', notes: '', size: '·' })
+    onClose(); setFile(null); setF({ name: '', kind: 'document', notes: '', size: '·' })
   }
   return (
     <Modal open={open} onClose={onClose} title="Attach document">
@@ -363,7 +375,8 @@ function AddDocumentModal({ open, onClose, personnelId }: { open: boolean; onClo
           <button className="btn-ghost w-full justify-center border-dashed" onClick={() => fileRef.current?.click()}>
             <Paperclip size={14} /> {f.name || 'Choose file…'}
           </button>
-          {f.size !== '·' && <div className="text-[11px] text-muted mt-1">{f.size} · stored as a record reference</div>}
+          {f.size !== '·' && <div className="text-[11px] text-muted mt-1">{f.size}{file && !isDevelopmentMode ? ' · uploaded to file storage' : file ? ' · record only in demo mode' : ' · record reference'}</div>}
+          {err && <div className="text-[11.5px] text-red-500 mt-1">{err}</div>}
         </div>
         <Field label="Document name"><input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. Performance review 2026" /></Field>
         <Field label="Category">
@@ -374,7 +387,7 @@ function AddDocumentModal({ open, onClose, personnelId }: { open: boolean; onClo
           />
         </Field>
         <Field label="Notes"><input className="input" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
-        <div className="flex justify-end gap-2"><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" onClick={submit} disabled={!f.name.trim()}>Attach</button></div>
+        <div className="flex justify-end gap-2"><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" onClick={submit} disabled={!f.name.trim() || busy}>{busy ? 'Uploading…' : 'Attach'}</button></div>
       </div>
     </Modal>
   )
@@ -473,6 +486,7 @@ function OrganizationSection({ p, db, canEdit }: { p: Personnel; db: any; canEdi
   const [leaderSub, setLeaderSub] = useState('')
   const [leaderTitle, setLeaderTitle] = useState('Supervisor')
   const [addSubOpen, setAddSubOpen] = useState(false)
+  const [leaderOpen, setLeaderOpen] = useState(false)
 
   const memberships = subdivisionsOf(db, p.id)
   const leadership = leadershipOf(db, p.id)
@@ -545,8 +559,15 @@ function OrganizationSection({ p, db, canEdit }: { p: Personnel; db: any; canEdi
       </section>
 
       <section>
-        <div className="eyebrow mb-3">Leadership appointments</div>
-        {canEdit && (
+        <div className="flex items-center justify-between mb-3">
+          <div className="eyebrow">Leadership appointments</div>
+          {canEdit && (
+            <button className="btn-ghost btn-sm" onClick={() => setLeaderOpen(!leaderOpen)}>
+              <Plus size={13} /> Manage
+            </button>
+          )}
+        </div>
+        {leaderOpen && canEdit && (
           <div className="card p-4 mb-4 flex flex-wrap items-end gap-3">
             <Field label="Subdivision">
               <div className="w-72"><SubdivisionPicker subs={db.subdivisions} value={leaderSub} onChange={setLeaderSub} /></div>
@@ -614,6 +635,10 @@ export default function Dossier() {
   const [eventOpen, setEventOpen] = useState(false)
   const [discOpen, setDiscOpen] = useState(false)
   const [docOpen, setDocOpen] = useState(false)
+  const [docDelete, setDocDelete] = useState<PersonnelDocument | null>(null)
+  const [docBusy, setDocBusy] = useState(false)
+  const [parDelete, setParDelete] = useState<PersonnelActionRequest | null>(null)
+  const [parBusy, setParBusy] = useState(false)
   const [trainOpen, setTrainOpen] = useState(false)
   const [sepOpen, setSepOpen] = useState(false)
   const loggedAccess = useRef<string | null>(null)
@@ -673,6 +698,29 @@ export default function Dossier() {
 
   const canEdit = hasPerm('personnel.edit') && (access?.edit ?? false)
   const canDisc = hasPerm('discipline.manage')
+
+  const confirmDeleteDocument = async () => {
+    const d = docDelete
+    if (!d || docBusy) return
+    setDocBusy(true)
+    if (d.filePath && !isDevelopmentMode) {
+      await supabase.storage.from('personnel-docs').remove([d.filePath])
+    }
+    mutate((db2) => removeDocument(db2, d.id),
+      { actor: userProfile?.display_name || 'System', action: 'document.delete', entity: 'personnel_documents', entityId: d.id, summary: `Deleted ${d.name}` })
+    setDocBusy(false)
+    setDocDelete(null)
+  }
+
+  const confirmDeletePar = async () => {
+    const par = parDelete
+    if (!par || parBusy) return
+    setParBusy(true)
+    await mutate((db2) => removePar(db2, par.id),
+      { actor: userProfile?.display_name || 'System', action: 'par.delete', entity: 'personnel_action_requests', entityId: par.id, summary: `Deleted draft PAR ${par.ref}` })
+    setParBusy(false)
+    setParDelete(null)
+  }
 
   // opening choreography
   useEffect(() => {
@@ -782,7 +830,7 @@ export default function Dossier() {
       <div className="fixed inset-0 z-40 bg-paper flex items-center justify-center p-6">
         <div className="max-w-md w-full card p-8 text-center">
           <div className="w-12 h-12 rounded-full bg-amberSoft text-amber flex items-center justify-center mx-auto mb-4"><Lock size={20} /></div>
-          <div className="font-serif text-[20px] font-semibold text-ink mb-2">Restricted record</div>
+          <div className="font-display text-[20px] font-semibold text-ink mb-2">Restricted record</div>
           <p className="text-[13px] text-muted leading-relaxed mb-1">
             <span className="font-medium text-inkSoft">{p.fullName}</span> ({p.rank || 'Unranked'}) · this personnel file requires authorized access.
           </p>
@@ -848,7 +896,7 @@ export default function Dossier() {
               <Avatar name={p.fullName} size={72} />
               <div className="min-w-0 flex-1">
                 <div className="eyebrow mb-1">{p.kind === 'cadet' ? 'Cadet training file' : 'Sworn personnel file'} · #{p.callsign || '·'}</div>
-                <h1 className="font-serif text-[30px] font-semibold tracking-tight leading-none">{p.fullName}</h1>
+                <h1 className="font-display text-[30px] font-semibold tracking-tight leading-none">{p.fullName}</h1>
                 <div className="flex items-center gap-3 mt-2.5 flex-wrap text-[13px] text-muted">
                   <span className="font-medium text-ink">{p.rank || 'Unranked'}</span>
                   {p.position && <><span className="text-line">·</span><span>{p.position}</span></>}
@@ -964,27 +1012,9 @@ export default function Dossier() {
                 {discipline.length === 0 ? (
                   <EmptyState title="Clean record" sub="No disciplinary entries on file." />
                 ) : (
-                  <div className="space-y-3 max-w-3xl">
+                  <div className="space-y-4 max-w-3xl">
                     {discipline.map((d) => (
-                      <div key={d.id} className="paper-doc rounded-xl p-5">
-                        <div className="flex items-start justify-between gap-4 flex-wrap">
-                          <div>
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className="font-semibold text-ink text-[14px]">{d.actionType}</span>
-                              <StatusChip status={d.severity} />
-                              <StatusChip status={d.status} />
-                            </div>
-                            <div className="text-[12px] text-muted mt-1">{d.recordNumber} · issued {formatDate(d.issuedOn)} · by {d.issuedBy}</div>
-                          </div>
-                        </div>
-                        {d.description && <p className="text-[13px] text-inkSoft mt-2.5 leading-relaxed">{d.description}</p>}
-                        {d.notes && <p className="text-[12px] text-muted mt-2">Notes: {d.notes}</p>}
-                        {d.appeal && (
-                          <div className="mt-3 rounded-lg bg-amberSoft/60 border border-amber/20 px-3 py-2 text-[12px] text-amber">
-                            Appeal filed {formatDate(d.appeal.filedOn)} · {d.appeal.outcome || 'pending'}
-                          </div>
-                        )}
-                      </div>
+                      <StrikeDocument key={d.id} record={d} personnel={p} />
                     ))}
                   </div>
                 )}
@@ -1002,7 +1032,9 @@ export default function Dossier() {
                 ) : (
                   <div className="card divide-y divide-lineSoft/70 max-w-3xl">
                     {docs.map((d) => (
-                      <div key={d.id} className="flex items-center gap-4 px-5 py-3.5">
+                      <div key={d.id} onClick={() => openDocument(d)}
+                        className={`flex items-center gap-4 px-5 py-3.5 ${d.filePath ? 'cursor-pointer hover:bg-ivory/60 transition-colors' : ''}`}
+                        title={d.filePath ? 'Open document' : undefined}>
                         <div className="w-9 h-9 rounded-lg bg-ivory border border-lineSoft flex items-center justify-center shrink-0">
                           <FileText size={15} className="text-accent" />
                         </div>
@@ -1011,6 +1043,13 @@ export default function Dossier() {
                           <div className="text-[11.5px] text-muted">{d.kind} · {d.size} · {formatDate(d.uploadedAt?.slice(0, 10))}</div>
                           {d.notes && <div className="text-[11.5px] text-muted/80 truncate">{d.notes}</div>}
                         </div>
+                        {d.filePath && <ExternalLink size={13} className="text-muted shrink-0" />}
+                        {canEdit && (
+                          <button onClick={(e) => { e.stopPropagation(); setDocDelete(d) }} title="Delete document"
+                            className="btn-ghost btn-sm !px-2 text-muted hover:text-red-500 shrink-0">
+                            <Trash2 size={13} />
+                          </button>
+                        )}
                         <span className="text-[10px] font-mono text-muted">{d.id.slice(0, 8)}</span>
                       </div>
                     ))}
@@ -1036,6 +1075,13 @@ export default function Dossier() {
                           <div className="text-[11.5px] text-muted">{par.requesterName} · {formatDate((par.submittedAt || par.createdAt)?.slice(0, 10))}</div>
                         </div>
                         <StatusChip status={par.status} />
+                        {par.status === 'draft' && hasPerm('par.manage') && (
+                          <button title="Delete draft PAR"
+                            onClick={(e) => { e.preventDefault(); e.stopPropagation(); setParDelete(par) }}
+                            className="btn-ghost btn-sm !px-2 text-muted hover:text-red-500 shrink-0">
+                            <Trash2 size={13} />
+                          </button>
+                        )}
                       </Link>
                     ))}
                   </div>
@@ -1188,6 +1234,22 @@ export default function Dossier() {
       <AddEventModal open={eventOpen} onClose={() => setEventOpen(false)} personnelId={p.id} pars={pars} />
       <AddDisciplineModal open={discOpen} onClose={() => setDiscOpen(false)} personnelId={p.id} issuedBy={userProfile?.display_name || ''} />
       <AddDocumentModal open={docOpen} onClose={() => setDocOpen(false)} personnelId={p.id} />
+      <ConfirmDialog
+        open={!!docDelete}
+        onClose={() => setDocDelete(null)}
+        onConfirm={confirmDeleteDocument}
+        busy={docBusy}
+        title="Delete document"
+        message={docDelete ? `Delete "${docDelete.name}"? The stored file and record will be removed permanently.` : ''}
+      />
+      <ConfirmDialog
+        open={!!parDelete}
+        onClose={() => setParDelete(null)}
+        onConfirm={confirmDeletePar}
+        busy={parBusy}
+        title="Delete PAR"
+        message={parDelete ? `Delete draft ${parDelete.ref} (${PAR_TYPE_LABELS[parDelete.type]})? This cannot be undone.` : ''}
+      />
       <AddTrainingModal open={trainOpen} onClose={() => setTrainOpen(false)} cadetId={p.id} />
       <SeparateModal open={sepOpen} onClose={() => setSepOpen(false)} p={p} pars={pars} actor={userProfile?.display_name || 'Command'} />
     </div>

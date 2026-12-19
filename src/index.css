@@ -102,18 +102,18 @@
 
 @layer components {
   .eyebrow {
-    @apply text-[10px] font-semibold uppercase tracking-[0.12em] text-muted;
+    @apply font-mono text-[10px] font-medium uppercase tracking-[0.24em] text-muted;
   }
 
   .card {
-    @apply bg-surface border border-line rounded-md;
+    @apply bg-surface border border-line rounded-sm;
   }
 
   .btn {
-    @apply inline-flex items-center gap-1.5 rounded px-3 py-2 text-[13px] font-medium transition-colors duration-100 select-none cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed;
+    @apply inline-flex items-center gap-1.5 rounded-sm px-3 py-2 text-[13px] font-medium transition-colors duration-100 select-none cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed;
   }
   .btn-primary {
-    @apply btn bg-navy text-white hover:bg-navyDeep;
+    @apply btn bg-ink text-paper hover:bg-ink/85;
   }
   .btn-ghost {
     @apply btn border border-line bg-surface text-inkSoft hover:border-muted hover:text-ink hover:bg-ivory/60;
@@ -126,7 +126,7 @@
   }
 
   .input {
-    @apply w-full rounded border border-line bg-surface px-3 py-2 text-[13px] text-ink placeholder:text-muted/70 focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/30 transition;
+    @apply w-full rounded-sm border border-line bg-surface px-3 py-2 text-[13px] text-ink placeholder:text-muted/70 focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/30 transition;
   }
   .label {
     @apply block text-[11px] font-semibold uppercase tracking-[0.08em] text-muted mb-1.5;

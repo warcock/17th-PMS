@@ -107,12 +107,12 @@ export default function Cadets() {
               </button>
             </div>
             <div className="text-right">
-              <div className="font-serif text-[22px] font-semibold leading-none">{inTraining.length}</div>
+              <div className="font-display text-[22px] font-semibold leading-none">{inTraining.length}</div>
               <div className="text-[10px] uppercase tracking-micro text-muted mt-1">in training</div>
             </div>
             <div className="w-px h-8 bg-line" />
             <div className="text-right">
-              <div className="font-serif text-[22px] font-semibold leading-none">{db.cadetRecords.filter((c) => c.graduated).length}</div>
+              <div className="font-display text-[22px] font-semibold leading-none">{db.cadetRecords.filter((c) => c.graduated).length}</div>
               <div className="text-[10px] uppercase tracking-micro text-muted mt-1">graduated</div>
             </div>
             {canManage && <button className="btn-primary" onClick={() => setModalOpen(true)}><Plus size={15} /> Enroll cadet</button>}

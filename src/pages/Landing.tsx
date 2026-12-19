@@ -423,7 +423,7 @@ export default function Landing() {
       <header className={navCls}>
         <div className="max-w-[1400px] mx-auto px-5 sm:px-10 h-[72px] flex items-center justify-between">
           <Link to="/" className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-full border border-white/20 bg-white/[0.04] text-[#ece8df] flex items-center justify-center">
+            <div className="w-10 h-10 rounded-sm border border-white/20 bg-white/[0.04] text-[#ece8df] flex items-center justify-center">
               <Landmark size={18} strokeWidth={1.5} />
             </div>
             <div className="leading-tight hidden sm:block">
@@ -874,7 +874,7 @@ export default function Landing() {
             <Reveal>
             <div>
               <div className="flex items-center gap-3 mb-5">
-                <div className="w-10 h-10 rounded-full border border-white/20 bg-white/[0.04] text-[#ece8df] flex items-center justify-center">
+                <div className="w-10 h-10 rounded-sm border border-white/20 bg-white/[0.04] text-[#ece8df] flex items-center justify-center">
                   <Landmark size={18} strokeWidth={1.5} />
                 </div>
                 <div className="leading-tight">

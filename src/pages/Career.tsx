@@ -68,7 +68,7 @@ export default function Career() {
           {groups.map(([month, evts]) => (
             <section key={month}>
               <div className="flex items-center gap-3 mb-4">
-                <h3 className="font-serif text-[16px] font-semibold text-ink">
+                <h3 className="font-display text-[16px] font-semibold text-ink">
                   {new Date(month + '-02').toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
                 </h3>
                 <div className="flex-1 h-px bg-lineSoft" />

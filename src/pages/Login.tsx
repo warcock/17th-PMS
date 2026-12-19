@@ -54,12 +54,12 @@ export default function Login() {
       <header className="absolute top-0 inset-x-0 z-40 border-b border-cream/10 bg-navyDeep/60 backdrop-blur">
         <div className="max-w-3xl mx-auto px-5 h-16 flex items-center justify-between">
           <Link to="/" className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-md bg-cream/10 text-cream flex items-center justify-center">
+            <div className="w-9 h-9 rounded-sm bg-cream/10 text-cream flex items-center justify-center">
               <Landmark size={17} />
             </div>
             <div className="leading-tight">
-              <div className="text-[13.5px] font-semibold tracking-tight text-cream">San Andreas State Police</div>
-              <div className="text-[9.5px] uppercase tracking-micro text-cream/50">Personnel system</div>
+              <div className="font-display text-[13px] font-bold tracking-[0.14em] text-cream">San Andreas State Police</div>
+              <div className="font-mono text-[9px] uppercase tracking-[0.3em] text-cream/50 mt-0.5">Personnel system</div>
             </div>
           </Link>
           <Link to="/" className="btn-ghost btn-sm !border-cream/20 !bg-cream/5 !text-cream/80 hover:!text-cream"><ArrowLeft size={13} /> Back</Link>
@@ -68,14 +68,14 @@ export default function Login() {
 
       {/* centered sign-in card */}
       <div className="relative w-full max-w-sm">
-        <div className="rounded-md border border-cream/15 bg-surface shadow-[0_24px_80px_rgb(0_0_0/0.45)] p-6 sm:p-8">
+        <div className="rounded-sm border border-cream/15 bg-surface shadow-[0_24px_80px_rgb(0_0_0/0.45)] p-6 sm:p-8">
           <div className="flex items-center gap-3 mb-7">
             <div className="w-11 h-11 rounded-lg bg-navyDeep text-cream flex items-center justify-center">
               <Landmark size={20} />
             </div>
             <div>
-              <div className="text-[17px] font-semibold tracking-tight">SASP Personnel</div>
-              <div className="text-[10px] uppercase tracking-micro text-muted">San Andreas State Police</div>
+              <div className="font-display text-[17px] font-bold tracking-[0.08em]">SASP Personnel</div>
+              <div className="font-mono text-[10px] uppercase tracking-[0.24em] text-muted">San Andreas State Police</div>
             </div>
           </div>
 

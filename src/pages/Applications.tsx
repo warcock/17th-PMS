@@ -77,7 +77,7 @@ export default function Applications() {
                 </div>
                 <StatusChip status={APPLICATION_STATUS_LABELS[a.status]} />
               </div>
-              <div className="font-serif text-[17px] font-semibold text-ink leading-tight">{applicantDisplayName(a)}</div>
+              <div className="font-display text-[17px] font-semibold text-ink leading-tight">{applicantDisplayName(a)}</div>
               <div className="text-[12px] text-muted mt-1">
                 {a.discord_username ? `@${a.discord_username}` : a.discord_id || 'No Discord'}
                 {a.region ? ` · ${a.region}` : ''}

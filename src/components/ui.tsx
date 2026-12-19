@@ -59,7 +59,7 @@ export function PageHeader({
     <div className="flex flex-wrap items-end justify-between gap-4 mb-6 pb-4 border-b border-line">
       <div>
         {eyebrow && <div className="eyebrow mb-1.5">{eyebrow}</div>}
-        <h1 className={`text-[24px] font-semibold tracking-tight text-ink leading-none ${titleClassName || ''}`}>{title}</h1>
+        <h1 className={`font-display text-[24px] font-bold tracking-[-0.02em] text-ink leading-none ${titleClassName || ''}`}>{title}</h1>
         {sub && <p className="text-[13px] text-muted mt-2 max-w-xl">{sub}</p>}
       </div>
       {actions && <div className="flex items-center gap-2">{actions}</div>}
@@ -77,6 +77,7 @@ const statusStyles: Record<string, string> = {
   Cadet: 'bg-accentSoft text-accent',
   Resigned: 'bg-sand text-muted',
   Terminated: 'bg-brickSoft text-brick',
+  Transferred: 'bg-navyDeep text-cream',
   Unknown: 'bg-sand text-muted',
   // PAR
   draft: 'bg-sand text-muted',
@@ -124,6 +125,7 @@ const statusDot: Record<string, string> = {
   Cadet: 'bg-accent',
   Resigned: 'bg-muted',
   Terminated: 'bg-brick',
+  Transferred: 'bg-navyDeep',
   Unknown: 'bg-muted',
   submitted: 'bg-accent',
   under_review: 'bg-amber',
@@ -232,6 +234,28 @@ export function Modal({
       )}
     </AnimatePresence>,
     document.body,
+  )
+}
+
+export function ConfirmDialog({
+  open, onClose, onConfirm, title, message, confirmLabel = 'Delete', busy = false,
+}: {
+  open: boolean
+  onClose: () => void
+  onConfirm: () => void
+  title: string
+  message: string
+  confirmLabel?: string
+  busy?: boolean
+}) {
+  return (
+    <Modal open={open} onClose={onClose} title={title}>
+      <p className="text-[13px] text-inkSoft leading-relaxed">{message}</p>
+      <div className="flex justify-end gap-2 mt-5">
+        <button className="btn-ghost" onClick={onClose}>Cancel</button>
+        <button className="btn-danger" onClick={onConfirm} disabled={busy}>{busy ? 'Working…' : confirmLabel}</button>
+      </div>
+    </Modal>
   )
 }
 

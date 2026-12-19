@@ -229,7 +229,7 @@ export default function ApplicationDossier() {
         <div className="flex items-start justify-between gap-4 flex-wrap">
           <div>
             <div className="eyebrow mb-1">Applicant dossier</div>
-            <h1 className="font-serif text-[28px] font-semibold tracking-tight">{applicantDisplayName(app)}</h1>
+            <h1 className="font-display text-[28px] font-semibold tracking-tight">{applicantDisplayName(app)}</h1>
             <div className="flex items-center gap-3 mt-2 text-[13px] text-muted flex-wrap">
               {app.discord_username && <span className="font-mono">@{app.discord_username}</span>}
               {app.discord_id && <span className="font-mono text-[11px]">ID {app.discord_id}</span>}
@@ -300,7 +300,7 @@ export default function ApplicationDossier() {
           <div className="min-w-0 flex-1">
             <div className="eyebrow mb-1">Discord applicant</div>
             <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="font-serif text-[20px] font-semibold tracking-tight">
+              <h2 className="font-display text-[20px] font-semibold tracking-tight">
                 {applicantProfile?.server_nickname || app.discord_nickname || app.discord_global_name || app.discord_username || 'Unlinked legacy applicant'}
               </h2>
               <StatusChip status={applicantProfile?.membership_status === 'member' ? 'Active' : applicantProfile?.membership_status === 'not_member' ? 'Suspended' : 'Pending Review'} />

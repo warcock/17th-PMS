@@ -153,7 +153,7 @@ export default function PracticeTests() {
         {q && (
           <div className="card p-6">
             <div className="text-[11px] font-semibold uppercase tracking-micro text-sage mb-2">Question {idx + 1}</div>
-            <h3 className="font-serif text-[17px] font-semibold text-ink mb-5">{q.question}</h3>
+            <h3 className="font-display text-[17px] font-semibold text-ink mb-5">{q.question}</h3>
             <div className="space-y-2">
               {q.options.map((opt, i) => {
                 const selected = answers[q.id] === i
@@ -194,7 +194,7 @@ export default function PracticeTests() {
       <div className="max-w-2xl mx-auto">
         <PageHeader eyebrow={activeTest.category} title={activeTest.title} sub="Attempt review" />
         <div className="card p-6 mb-6 text-center">
-          <div className="font-serif text-[40px] font-semibold text-ink">{result.score}<span className="text-muted text-[22px]">/{result.total}</span></div>
+          <div className="font-display text-[40px] font-semibold text-ink">{result.score}<span className="text-muted text-[22px]">/{result.total}</span></div>
           <div className="text-[13px] text-muted mt-1">{pct}% — {pct >= 80 ? 'Passing' : pct >= 60 ? 'Needs review' : 'Review the SOP and retry'}</div>
           <div className="flex justify-center gap-2 mt-5">
             <button className="btn-primary" onClick={() => startTest(activeTest)}>Retake</button>
@@ -273,7 +273,7 @@ export default function PracticeTests() {
                   <ClipboardList size={15} className="text-sage" />
                   <span className="text-[10.5px] font-semibold uppercase tracking-micro text-muted">{t.category}</span>
                 </div>
-                <h3 className="font-serif text-[16px] font-semibold text-ink">{t.title}</h3>
+                <h3 className="font-display text-[16px] font-semibold text-ink">{t.title}</h3>
                 <p className="text-[12.5px] text-muted mt-1 flex-1">{t.description}</p>
                 <div className="flex items-center gap-3 mt-4 text-[11.5px] text-muted">
                   <span>{qs.length || st.total || 0} questions</span>
@@ -290,7 +290,7 @@ export default function PracticeTests() {
 
       {tab === 'tests' && myAttempts.length > 0 && (
         <div className="mt-10">
-          <h2 className="font-serif text-[17px] font-semibold text-ink mb-3">Your attempt history</h2>
+          <h2 className="font-display text-[17px] font-semibold text-ink mb-3">Your attempt history</h2>
           <div className="card overflow-hidden">
             <table className="w-full">
               <thead>

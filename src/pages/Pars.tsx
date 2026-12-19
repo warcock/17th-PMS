@@ -123,7 +123,7 @@ export default function Pars() {
           ['Total on record', counts.total],
         ].map(([label, val]) => (
           <div key={label as string}>
-            <span className="font-serif text-[24px] font-semibold tabular-nums">{val}</span>
+            <span className="font-display text-[24px] font-semibold tabular-nums">{val}</span>
             <span className="text-[11px] uppercase tracking-micro text-muted ml-2">{label}</span>
           </div>
         ))}

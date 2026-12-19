@@ -79,7 +79,7 @@ function RecruitmentSkeleton() {
       </header>
       <main className="max-w-5xl mx-auto px-5 py-10 sm:py-14">
         {/* discord identity card */}
-        <section className="card !rounded-md p-6 sm:p-8 mb-6">
+        <section className="card p-6 sm:p-8 mb-6">
           <div className="flex flex-col sm:flex-row sm:items-center gap-5">
             <Sk className="w-20 h-20 rounded-full shrink-0" />
             <div className="flex-1 space-y-2.5 min-w-0">
@@ -92,7 +92,7 @@ function RecruitmentSkeleton() {
           </div>
         </section>
         {/* eligibility strip */}
-        <section className="card !rounded-md p-5 sm:p-6 mb-6">
+        <section className="card p-5 sm:p-6 mb-6">
           <div className="flex flex-col sm:flex-row sm:items-center gap-4">
             <div className="flex-1 space-y-2">
               <Sk className="h-3 w-36" />
@@ -102,7 +102,7 @@ function RecruitmentSkeleton() {
           </div>
         </section>
         {/* schedule card */}
-        <section className="card !rounded-md p-6 sm:p-7 mb-6">
+        <section className="card p-6 sm:p-7 mb-6">
           <div className="flex items-center justify-between mb-5">
             <div className="space-y-2">
               <Sk className="h-3 w-20" />
@@ -116,7 +116,7 @@ function RecruitmentSkeleton() {
         </section>
         {/* applications + timeline */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <section className="lg:col-span-2 card !rounded-md p-6">
+          <section className="lg:col-span-2 card p-6">
             <div className="flex items-center justify-between mb-5">
               <div className="space-y-2">
                 <Sk className="h-3 w-32" />
@@ -137,7 +137,7 @@ function RecruitmentSkeleton() {
               ))}
             </div>
           </section>
-          <aside className="card !rounded-md p-6">
+          <aside className="card p-6">
             <Sk className="h-3 w-28 mb-4" />
             <div className="space-y-4">
               {Array.from({ length: 4 }).map((_, i) => (
@@ -231,9 +231,9 @@ export default function Recruitment() {
           </div>
         </header>
         <main className="max-w-2xl mx-auto px-5 py-16">
-          <div className="card !rounded-md p-8 sm:p-10 text-center">
+          <div className="card p-8 sm:p-10 text-center">
             <div className="eyebrow mb-2">Applicant portal</div>
-            <h1 className="font-serif text-[30px] font-semibold tracking-tight mb-3">Sign in with Discord</h1>
+            <h1 className="font-display text-[30px] font-semibold tracking-tight mb-3">Sign in with Discord</h1>
             <p className="text-[14px] text-inkSoft leading-relaxed mb-7">
               SASP recruitment requires Discord authentication and membership in the official SASP Discord server.
               Your Discord ID is used as your permanent applicant identity.
@@ -254,9 +254,9 @@ export default function Recruitment() {
           <div className="absolute inset-0 bg-ivory/70" />
         </div>
         <main className="max-w-2xl mx-auto px-5 py-16">
-          <div className="card !rounded-md p-8 text-center">
+          <div className="card p-8 text-center">
             <div className="w-12 h-12 rounded-full bg-brickSoft text-brick flex items-center justify-center mx-auto mb-4"><AlertCircle size={22} /></div>
-            <h1 className="font-serif text-[24px] font-semibold mb-2">Dashboard unavailable</h1>
+            <h1 className="font-display text-[24px] font-semibold mb-2">Dashboard unavailable</h1>
             <p className="text-[13.5px] text-muted mb-6">{error}</p>
             <div className="flex flex-wrap justify-center gap-2">
               <button className="btn-primary" onClick={() => void load()}>Retry</button>
@@ -357,7 +357,7 @@ export default function Recruitment() {
           </div>
         </Modal>
 
-        <section className="card !rounded-md p-6 sm:p-8 mb-6">
+        <section className="card p-6 sm:p-8 mb-6">
           <div className="flex flex-col sm:flex-row sm:items-center gap-5">
             {profile.avatar_url ? (
               <img src={profile.avatar_url} alt="" className="w-20 h-20 rounded-full border border-lineSoft bg-ivory" />
@@ -366,7 +366,7 @@ export default function Recruitment() {
             )}
             <div className="min-w-0 flex-1">
               <div className="eyebrow mb-1">Discord identity</div>
-              <h1 className="font-serif text-[28px] font-semibold tracking-tight truncate">{profile.server_nickname || profile.discord_global_name || profile.discord_username}</h1>
+              <h1 className="font-display text-[28px] font-semibold tracking-tight truncate">{profile.server_nickname || profile.discord_global_name || profile.discord_username}</h1>
               <div className="text-[13px] text-muted mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1">
                 {profile.discord_global_name && <span>Display name · {profile.discord_global_name}</span>}
                 <span className="font-mono">@{profile.discord_username || 'unknown'}</span>
@@ -386,11 +386,11 @@ export default function Recruitment() {
         </section>
 
         {!isMember && (
-          <section className="card !rounded-md p-6 sm:p-8 mb-6 border-brick/30">
+          <section className="card p-6 sm:p-8 mb-6 border-brick/30">
             <div className="flex flex-col sm:flex-row sm:items-start gap-4">
               <div className="w-11 h-11 rounded-full bg-brickSoft text-brick flex items-center justify-center shrink-0"><AlertCircle size={20} /></div>
               <div className="flex-1">
-                <h2 className="font-serif text-[22px] font-semibold">SASP Discord membership required</h2>
+                <h2 className="font-display text-[22px] font-semibold">SASP Discord membership required</h2>
                 <p className="text-[13.5px] text-inkSoft leading-relaxed mt-1">
                   {profile.membership_status === 'unknown'
                     ? 'Your Discord membership could not be verified right now. Recheck membership or try again later.'
@@ -408,7 +408,7 @@ export default function Recruitment() {
         )}
 
         {eligibility && (
-          <section className="card !rounded-md p-5 sm:p-6 mb-6">
+          <section className="card p-5 sm:p-6 mb-6">
             <div className="flex flex-col sm:flex-row sm:items-center gap-4">
               <div className="flex-1">
                 <div className="eyebrow mb-1">Reapplication eligibility</div>
@@ -437,11 +437,11 @@ export default function Recruitment() {
         )}
 
         {showSchedule && (
-          <section className="card !rounded-md p-6 sm:p-7 mb-6">
+          <section className="card p-6 sm:p-7 mb-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-5">
               <div>
                 <div className="eyebrow mb-1">Schedule</div>
-                <h2 className="font-serif text-[22px] font-semibold flex items-center gap-2">
+                <h2 className="font-display text-[22px] font-semibold flex items-center gap-2">
                   <CalendarDays size={19} className="text-accent" /> {scheduleStage === 1 ? 'Interview schedule' : 'Interviews & academy'}
                 </h2>
               </div>
@@ -471,11 +471,11 @@ export default function Recruitment() {
         )}
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <section id="applications" className="lg:col-span-2 card !rounded-md p-6">
+          <section id="applications" className="lg:col-span-2 card p-6">
             <div className="flex items-center justify-between mb-5">
               <div>
                 <div className="eyebrow">Application history</div>
-                <h2 className="font-serif text-[22px] font-semibold mt-1">Your applications</h2>
+                <h2 className="font-display text-[22px] font-semibold mt-1">Your applications</h2>
               </div>
               <span className="text-[12px] text-muted">{applications.length} record{applications.length === 1 ? '' : 's'}</span>
             </div>
@@ -493,7 +493,7 @@ export default function Recruitment() {
           </section>
 
           <aside className="space-y-6">
-            <section className="card !rounded-md p-6">
+            <section className="card p-6">
               <div className="eyebrow mb-4">Status timeline</div>
               {history.length === 0 ? (
                 <div className="text-[13px] text-muted">No status updates yet.</div>
@@ -512,7 +512,7 @@ export default function Recruitment() {
             </section>
 
             {restrictions.length > 0 && (
-              <section className="card !rounded-md p-6">
+              <section className="card p-6">
                 <div className="eyebrow mb-4">Restrictions</div>
                 <div className="space-y-3">
                   {restrictions.map((r) => (
@@ -553,7 +553,7 @@ function ApplicationCard({ app, onView }: { app: ApplicantDashboardApplication; 
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
         <div>
           <div className="font-mono text-[12px] text-muted">{app.reference}</div>
-          <div className="font-serif text-[18px] font-semibold mt-1">{app.status_label}</div>
+          <div className="font-display text-[18px] font-semibold mt-1">{app.status_label}</div>
           <div className="text-[12.5px] text-muted mt-1">Submitted {formatDateTime(app.applied_at)}</div>
         </div>
         <StatusChip status={app.status_label} />

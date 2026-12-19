@@ -195,6 +195,10 @@ export function addDisciplinaryRecord(db: Database, d: Partial<DisciplinaryRecor
     issuedOn: d.issuedOn || todayISO(),
     status: d.status || 'Active',
     notes: d.notes || '',
+    classification: d.classification || '',
+    incidentDate: d.incidentDate || undefined,
+    approvedBy: d.approvedBy || '',
+    expiresOn: d.expiresOn || undefined,
     appeal: d.appeal || null,
     createdAt: nowISO(),
   }
@@ -204,7 +208,7 @@ export function addDisciplinaryRecord(db: Database, d: Partial<DisciplinaryRecor
 
 // ─── Documents ───────────────────────────────────────────────────────────────
 
-export function addDocument(db: Database, personnelId: string, name: string, kind: PersonnelDocument['kind'], size = '·', notes = ''): PersonnelDocument {
+export function addDocument(db: Database, personnelId: string, name: string, kind: PersonnelDocument['kind'], size = '·', notes = '', filePath = ''): PersonnelDocument {
   const doc: PersonnelDocument = {
     id: uid('doc'),
     personnelId,
@@ -213,9 +217,15 @@ export function addDocument(db: Database, personnelId: string, name: string, kin
     size,
     notes,
     uploadedAt: nowISO(),
+    filePath,
   }
   db.documents.push(doc)
   return doc
+}
+
+export function removeDocument(db: Database, docId: string) {
+  const i = db.documents.findIndex((d) => d.id === docId)
+  if (i >= 0) db.documents.splice(i, 1)
 }
 
 // ─── Cadets ──────────────────────────────────────────────────────────────────
@@ -400,6 +410,11 @@ export function createPar(
   return par
 }
 
+export function removePar(db: Database, parId: string) {
+  const i = db.pars.findIndex((p) => p.id === parId)
+  if (i >= 0) db.pars.splice(i, 1)
+}
+
 export function parTransition(
   db: Database,
   parId: string,
@@ -459,23 +474,21 @@ export function completePar(db: Database, parId: string, actor: string): { ok: b
     }
     case 'transfer': {
       const dest = f.destination || ''
-      // remove from all current active memberships, add to destination if it exists
+      // inter-department transfer · end all SASP subdivision memberships and
+      // leadership, then mark the member as transferred out
       for (const s of db.subdivisions) {
         for (const m of s.members) {
           if (m.personnelId === p.id && !m.endedOn) {
-            m.endedOn = now
+            m.endedOn = f.effectiveDate || now
           }
         }
+        for (const l of s.leadership) {
+          if (l.personnelId === p.id && !l.endedOn) l.endedOn = f.effectiveDate || now
+        }
       }
-      const target = db.subdivisions.find((s) => s.name.toLowerCase() === dest.toLowerCase())
-      if (target) addMember(db, target.id, p.id, f.newRole || 'Member')
-      else if (dest) createSubdivision(db, dest)
-      if (dest && !target) {
-        const created = db.subdivisions.find((s) => s.name === dest)!
-        addMember(db, created.id, p.id, f.newRole || 'Member')
-      }
-      addCareerEvent(db, p.id, 'transfer', now, `Transfer to ${dest || 'new assignment'}`, par.reason, actor)
-      summary = `Transferred ${p.fullName} to ${dest || 'new assignment'}.`
+      setStatus('Transferred')
+      addCareerEvent(db, p.id, 'transfer', f.effectiveDate || now, `Transferred to ${dest || 'external agency'}`, par.reason, actor)
+      summary = `Transferred ${p.fullName} to ${dest || 'external agency'} · SASP memberships ended.`
       break
     }
     case 'resignation': {

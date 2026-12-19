@@ -264,9 +264,9 @@ export default function Trainees() {
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6 max-w-2xl">
-        <div className="card p-4"><div className="text-[11px] uppercase tracking-micro text-muted">Waiting now</div><div className="font-serif text-[26px] font-semibold text-ink mt-1">{waiting}</div></div>
-        <div className="card p-4"><div className="text-[11px] uppercase tracking-micro text-muted">In training</div><div className="font-serif text-[26px] font-semibold text-ink mt-1">{queue.rows.filter((t) => effStatus(t) === 'in_training').length}</div></div>
-        <div className="card p-4"><div className="text-[11px] uppercase tracking-micro text-muted">Completed</div><div className="font-serif text-[26px] font-semibold text-ink mt-1">{queue.rows.filter((t) => t.status === 'completed').length}</div></div>
+        <div className="card p-4"><div className="text-[11px] uppercase tracking-micro text-muted">Waiting now</div><div className="font-display text-[26px] font-semibold text-ink mt-1">{waiting}</div></div>
+        <div className="card p-4"><div className="text-[11px] uppercase tracking-micro text-muted">In training</div><div className="font-display text-[26px] font-semibold text-ink mt-1">{queue.rows.filter((t) => effStatus(t) === 'in_training').length}</div></div>
+        <div className="card p-4"><div className="text-[11px] uppercase tracking-micro text-muted">Completed</div><div className="font-display text-[26px] font-semibold text-ink mt-1">{queue.rows.filter((t) => t.status === 'completed').length}</div></div>
       </div>
 
       {pipeline !== null && (

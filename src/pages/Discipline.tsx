@@ -1,14 +1,15 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { FileText, Plus } from 'lucide-react'
 import { useDatabase } from '../lib/store'
 import { useAuth } from '../contexts/AuthContext'
 import { PageHeader, StatusChip, SearchInput, Modal, Field, EmptyState, GlideSelect } from '../components/ui'
+import { PersonnelPicker } from '../components/PersonnelPicker'
 import { personById, formatDate, todayISO, personnelPath } from '../lib/seed'
 import { addDisciplinaryRecord } from '../lib/actions'
 import { can } from '../types'
-import { Plus } from 'lucide-react'
-
-const TYPES = ['Verbal Warning', 'Written Warning', 'Strike', 'Suspension', 'IA Case', 'Other']
+import DisciplineForm, { DisciplineFormValues, severityForPenalty } from '../components/DisciplineForm'
+import StrikeDocument from '../components/StrikeDocument'
 
 export default function Discipline() {
   const { db, mutate } = useDatabase()
@@ -17,7 +18,8 @@ export default function Discipline() {
   const [statusFilter, setStatusFilter] = useState('')
   const [sevFilter, setSevFilter] = useState('')
   const [modalOpen, setModalOpen] = useState(false)
-  const [form, setForm] = useState({ personnelId: '', actionType: 'Written Warning', severity: 'Moderate', issuedOn: todayISO(), description: '', notes: '', status: 'Active' })
+  const [personnelId, setPersonnelId] = useState('')
+  const [viewingId, setViewingId] = useState<string | null>(null)
 
   const canManage = can(role, 'discipline.manage')
   const canView = can(role, 'discipline.view')
@@ -41,12 +43,31 @@ export default function Discipline() {
     return <EmptyState title="Restricted register" sub="Disciplinary records require supervisor clearance or above." />
   }
 
-  const submit = () => {
-    if (!form.personnelId || !form.description.trim()) return
-    mutate((d) => addDisciplinaryRecord(d, { ...form, severity: form.severity as any, status: form.status as any, issuedBy: userProfile?.display_name || 'Staff' }),
-      { actor: userProfile?.display_name || 'System', action: 'discipline.add', entity: 'disciplinary_records', entityId: form.personnelId, summary: `Recorded ${form.actionType}` })
+  const subject = db.personnel.find((p) => p.id === personnelId) || null
+  const issuer = db.personnel.find((p) => p.id === userProfile?.personnel_id)
+  const issuerLabel = [userProfile?.display_name || 'Staff', issuer?.callsign].filter(Boolean).join(' ')
+  const approverOptions = db.personnel
+    .filter((p) => !['Resigned', 'Terminated'].includes(p.status))
+    .map((p) => ({ value: p.fullName, label: `${p.fullName} (#${p.callsign})` }))
+
+  const submit = (v: DisciplineFormValues) => {
+    if (!personnelId) return
+    mutate((d) => addDisciplinaryRecord(d, {
+      personnelId,
+      actionType: v.actionType,
+      severity: severityForPenalty(v.actionType),
+      description: v.reason,
+      issuedBy: issuerLabel,
+      issuedOn: v.issuedOn || todayISO(),
+      status: 'Active',
+      classification: v.classification,
+      incidentDate: v.incidentDate || undefined,
+      approvedBy: v.approvedBy,
+      expiresOn: v.expiresOn || undefined,
+    }),
+      { actor: userProfile?.display_name || 'System', action: 'discipline.add', entity: 'disciplinary_records', entityId: personnelId, summary: `Recorded ${v.actionType}` })
     setModalOpen(false)
-    setForm({ personnelId: '', actionType: 'Written Warning', severity: 'Moderate', issuedOn: todayISO(), description: '', notes: '', status: 'Active' })
+    setPersonnelId('')
   }
 
   const active = db.disciplinaryRecords.filter((d) => d.status === 'Active').length
@@ -60,7 +81,7 @@ export default function Discipline() {
         actions={
           <div className="flex items-center gap-4">
             <div className="text-right">
-              <div className="font-serif text-[22px] font-semibold leading-none">{active}</div>
+              <div className="font-display text-[22px] font-semibold leading-none">{active}</div>
               <div className="text-[10px] uppercase tracking-micro text-muted mt-1">active entries</div>
             </div>
             {canManage && <button className="btn-primary" onClick={() => setModalOpen(true)}><Plus size={15} /> New entry</button>}
@@ -96,6 +117,7 @@ export default function Discipline() {
                 <th className="th">Issued</th>
                 <th className="th">Authority</th>
                 <th className="th">Status</th>
+                <th className="th text-right">File</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-lineSoft/70">
@@ -116,11 +138,21 @@ export default function Discipline() {
                     <td className="td text-[12.5px]">{formatDate(d.issuedOn)}</td>
                     <td className="td text-[12.5px]">{d.issuedBy}</td>
                     <td className="td"><StatusChip status={d.status} /></td>
+                    <td className="td text-right">
+                      <button
+                        type="button"
+                        onClick={() => setViewingId(d.id)}
+                        className="btn-ghost btn-sm"
+                        title="View strike file"
+                      >
+                        <FileText size={12} /> View
+                      </button>
+                    </td>
                   </tr>
                 )
               })}
               {records.length === 0 && (
-                <tr><td colSpan={7}><EmptyState title="No records found" sub="Disciplinary entries matching the filters will appear here." /></td></tr>
+                <tr><td colSpan={8}><EmptyState title="No records found" sub="Disciplinary entries matching the filters will appear here." /></td></tr>
               )}
             </tbody>
           </table>
@@ -129,39 +161,19 @@ export default function Discipline() {
 
       <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="New disciplinary entry" wide>
         <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Subject *">
-              <GlideSelect
-                searchable
-                options={[{ value: '', label: 'Select personnel…' }, ...db.personnel.map((p) => ({ value: p.id, label: `${p.fullName} (#${p.callsign})` }))]}
-                value={form.personnelId}
-                onChange={(v) => setForm({ ...form, personnelId: v })}
-                placeholder="Select personnel…"
-              />
-            </Field>
-            <Field label="Action type">
-              <GlideSelect
-                options={TYPES.map((t) => ({ value: t, label: t }))}
-                value={form.actionType}
-                onChange={(v) => setForm({ ...form, actionType: v })}
-              />
-            </Field>
-            <Field label="Severity">
-              <GlideSelect
-                options={['Minor', 'Moderate', 'Major', 'Critical'].map((s) => ({ value: s, label: s }))}
-                value={form.severity}
-                onChange={(v) => setForm({ ...form, severity: v })}
-              />
-            </Field>
-            <Field label="Date"><input type="date" className="input" value={form.issuedOn} onChange={(e) => setForm({ ...form, issuedOn: e.target.value })} /></Field>
-          </div>
-          <Field label="Description *"><textarea className="input min-h-[90px]" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="Describe the incident and action taken…" /></Field>
-          <Field label="Notes"><input className="input" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></Field>
-          <div className="flex justify-end gap-2">
-            <button className="btn-ghost" onClick={() => setModalOpen(false)}>Cancel</button>
-            <button className="btn-primary" onClick={submit} disabled={!form.personnelId || !form.description.trim()}>Record entry</button>
-          </div>
+          <Field label="Subject *">
+            <PersonnelPicker people={db.personnel} value={personnelId} onChange={setPersonnelId} scrollClassName="max-h-[320px]" />
+          </Field>
+          <DisciplineForm personnel={subject} issuedBy={issuerLabel} approverOptions={approverOptions} onSubmit={submit} submitLabel="Record entry" onCancel={() => setModalOpen(false)} />
         </div>
+      </Modal>
+
+      <Modal open={!!viewingId} onClose={() => setViewingId(null)} title="Strike file" wide>
+        {(() => {
+          const d = records.find((r) => r.id === viewingId)
+          if (!d) return null
+          return <StrikeDocument record={d} personnel={personById(db, d.personnelId) || null} />
+        })()}
       </Modal>
     </div>
   )

@@ -163,9 +163,9 @@ export default function Layout() {
               <Landmark className="w-4 h-4" size={16} />
             </div>
             <div>
-              <div className="font-semibold text-[15px] leading-none tracking-tight">SASP</div>
-              <div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-white/45 mt-1">
-                Personnel Administration
+              <div className="font-display font-bold text-[14px] leading-none tracking-[0.1em]">SASP</div>
+              <div className="font-mono text-[8.5px] uppercase tracking-[0.24em] text-white/45 mt-1">
+                Personnel system
               </div>
             </div>
           </div>
@@ -183,7 +183,7 @@ export default function Layout() {
               <div key={group.name} className="mt-4 first:mt-0.5">
                 <button
                   onClick={() => toggleGroup(group.name)}
-                  className="text-[9.5px] font-semibold uppercase tracking-[0.14em] text-white/35 px-2.5 mb-1 w-full flex items-center justify-between hover:text-white/60 transition-colors"
+                  className="font-mono text-[9.5px] font-medium uppercase tracking-[0.22em] text-white/35 px-2.5 mb-1 w-full flex items-center justify-between hover:text-white/60 transition-colors"
                 >
                   <span>{group.name}</span>
                   <ChevronDown size={10} className={`transition-transform ${open ? '' : '-rotate-90'}`} />
@@ -255,7 +255,7 @@ export default function Layout() {
               >
                 <Menu size={17} />
               </button>
-              <span className="font-medium text-inkSoft hidden sm:inline">SASP Records</span>
+              <span className="font-mono font-medium uppercase tracking-[0.18em] text-[10.5px] text-inkSoft hidden sm:inline">SASP Records</span>
               <span className="text-line hidden sm:inline">/</span>
               <span className="text-ink font-medium truncate">{current?.name || 'Overview'}</span>
             </div>

@@ -12,7 +12,7 @@ function Section({ icon, title, sub, children }: { icon: React.ReactNode; title:
     <section className="mb-8">
       <div className="flex items-center gap-2 mb-1">
         <span className="text-sage">{icon}</span>
-        <h2 className="font-serif text-[16px] font-semibold text-ink">{title}</h2>
+        <h2 className="font-display text-[16px] font-semibold text-ink">{title}</h2>
       </div>
       {sub && <p className="text-[12px] text-muted mb-3 ml-6">{sub}</p>}
       <div className="ml-6">{children}</div>
@@ -108,7 +108,7 @@ export default function ResourceGuide() {
             <div className="space-y-2">
               {uof.map((u) => (
                 <div key={u.level} className="card px-4 py-3 flex items-start gap-4">
-                  <div className="w-9 h-9 rounded-md bg-navyDeep text-white flex items-center justify-center font-serif text-[15px] font-semibold shrink-0">{u.level}</div>
+                  <div className="w-9 h-9 rounded-md bg-navyDeep text-white flex items-center justify-center font-display text-[15px] font-semibold shrink-0">{u.level}</div>
                   <div>
                     <div className="text-[13.5px] font-semibold text-ink">{u.name}</div>
                     <p className="text-[12.5px] text-inkSoft mt-0.5 leading-relaxed">{u.meaning}</p>

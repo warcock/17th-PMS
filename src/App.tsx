@@ -126,7 +126,7 @@ function RequirePerm({ perm, children }: { perm: string; children: React.ReactNo
         <div className="w-12 h-12 rounded-full bg-brickSoft text-brick flex items-center justify-center mx-auto mb-4">
           <ShieldAlert size={20} />
         </div>
-        <div className="font-serif text-[20px] font-semibold text-ink mb-2">Restricted section</div>
+        <div className="font-display text-[20px] font-semibold text-ink mb-2">Restricted section</div>
         <p className="text-[13px] text-muted">
           Your account does not hold the <code className="font-mono text-[11.5px] bg-ivory px-1.5 py-0.5 rounded">{perm}</code> permission.
           Contact an administrator if you believe this is an error.

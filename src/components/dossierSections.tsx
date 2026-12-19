@@ -11,7 +11,7 @@ import {
 } from '../types/records'
 import { Personnel, PersonnelActionRequest, PAR_TYPE_LABELS } from '../types'
 import { formatDate } from '../lib/seed'
-import { Field, Modal, EmptyState, StatusChip, GlideSelect } from './ui'
+import { Field, Modal, EmptyState, StatusChip, GlideSelect, ConfirmDialog } from './ui'
 import { Award, Star, Lock, Plus, Pencil, History as HistoryIcon, UserPlus, Trash2 } from 'lucide-react'
 
 const nowISO = () => new Date().toISOString()
@@ -179,6 +179,8 @@ export function PerformanceSection({ p, pars }: { p: Personnel; pars: PersonnelA
   const { user } = useAuth()
   const records = useModuleTable<PerformanceRecordRow>('personnel_performance_records')
   const [modal, setModal] = useState<PerformanceRecordRow | 'new' | null>(null)
+  const [perfDelete, setPerfDelete] = useState<PerformanceRecordRow | null>(null)
+  const [perfBusy, setPerfBusy] = useState(false)
 
   const canManage = can('personnel.edit')
   const mine = records.rows.filter((r) => r.personnel_id === p.id)
@@ -224,7 +226,12 @@ export function PerformanceSection({ p, pars }: { p: Personnel; pars: PersonnelA
                     {item.record!.par_id ? ' · linked PAR' : ''}
                   </div>
                 </div>
-                {canManage && <button className="btn-ghost btn-sm" onClick={() => setModal(item.record!)}><Pencil size={12} /></button>}
+                {canManage && (
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button className="btn-ghost btn-sm" onClick={() => setModal(item.record!)}><Pencil size={12} /></button>
+                    <button className="btn-ghost btn-sm text-muted hover:text-red-500" onClick={() => setPerfDelete(item.record!)} title="Delete record"><Trash2 size={12} /></button>
+                  </div>
+                )}
               </div>
               {item.record!.description && <p className="text-[13px] text-inkSoft mt-2.5 leading-relaxed whitespace-pre-wrap">{item.record!.description}</p>}
               {item.record!.outcome && <p className="text-[12.5px] text-muted mt-2">Outcome: {item.record!.outcome}</p>}
@@ -245,6 +252,20 @@ export function PerformanceSection({ p, pars }: { p: Personnel; pars: PersonnelA
           setModal(null)
         }}
       />
+      <ConfirmDialog
+        open={!!perfDelete}
+        onClose={() => setPerfDelete(null)}
+        busy={perfBusy}
+        title="Delete performance record"
+        message={perfDelete ? `Delete this ${PERF_LABELS[perfDelete.record_type].toLowerCase()} record from ${formatDate(perfDelete.record_date)}? This cannot be undone.` : ''}
+        onConfirm={async () => {
+          if (!perfDelete || perfBusy) return
+          setPerfBusy(true)
+          await records.remove(perfDelete.id)
+          setPerfBusy(false)
+          setPerfDelete(null)
+        }}
+      />
     </SectionShell>
   )
 }
@@ -255,18 +276,30 @@ function PerfModal({ open, initial, personnelId, pars, onClose, onSave }: {
   onSave: (row: Partial<PerformanceRecordRow>) => Promise<void>
 }) {
   void personnelId
+  const { db } = useDatabase()
+  const { userProfile } = useAuth()
+  const [issuerId, setIssuerId] = useState(() => userProfile?.personnel_id || '')
+  const issuer = useMemo(() => db?.personnel.find((x) => x.id === issuerId), [db, issuerId])
+  const me = issuer?.fullName || userProfile?.display_name || ''
   const [f, setF] = useState({
     record_type: 'performance_review' as PerformanceRecordType, record_date: new Date().toISOString().slice(0, 10),
-    submitted_by: '', description: '', outcome: '', par_id: '', document_name: '', restricted: true,
+    submitted_by: me, description: '', outcome: '', par_id: '', document_name: '', restricted: true,
   })
   useMemo(() => {
-    if (initial) setF({
-      record_type: initial.record_type, record_date: initial.record_date, submitted_by: initial.submitted_by,
-      description: initial.description, outcome: initial.outcome, par_id: initial.par_id || '',
-      document_name: initial.document_name, restricted: initial.restricted,
-    })
-    else setF({ record_type: 'performance_review', record_date: new Date().toISOString().slice(0, 10), submitted_by: '', description: '', outcome: '', par_id: '', document_name: '', restricted: true })
-  }, [initial, open]) // eslint-disable-line
+    if (initial) {
+      const match = db?.personnel.find((x) => x.fullName === initial.submitted_by)
+      setIssuerId(match?.id || userProfile?.personnel_id || '')
+      setF({
+        record_type: initial.record_type, record_date: initial.record_date, submitted_by: initial.submitted_by,
+        description: initial.description, outcome: initial.outcome, par_id: initial.par_id || '',
+        document_name: initial.document_name, restricted: initial.restricted,
+      })
+    }
+    else {
+      const self = db?.personnel.find((x) => x.id === (userProfile?.personnel_id || ''))
+      setF({ record_type: 'performance_review', record_date: new Date().toISOString().slice(0, 10), submitted_by: self?.fullName || userProfile?.display_name || '', description: '', outcome: '', par_id: '', document_name: '', restricted: true })
+    }
+  }, [initial, open, db, userProfile]) // eslint-disable-line
 
   return (
     <Modal open={open} onClose={onClose} title={initial ? 'Edit record' : 'Add performance record'}>
@@ -280,7 +313,21 @@ function PerfModal({ open, initial, personnelId, pars, onClose, onSave }: {
             />
           </Field>
           <Field label="Date"><input type="date" className="input" value={f.record_date} onChange={(e) => setF({ ...f, record_date: e.target.value })} /></Field>
-          <Field label="Submitted / issued by"><input className="input" value={f.submitted_by} onChange={(e) => setF({ ...f, submitted_by: e.target.value })} /></Field>
+          <Field label="Submitted / issued by" hint="Automatically set to your personnel file.">
+            {issuer ? (
+              <div className="flex items-center gap-3 rounded-md border border-lineSoft bg-ivory/50 px-3 py-2.5">
+                <div className="min-w-0 flex-1 leading-tight">
+                  <div className="text-[13px] font-medium text-ink truncate">{issuer.fullName}</div>
+                  <div className="text-[11.5px] text-muted truncate">
+                    #{issuer.callsign || '·'} · {issuer.rank || 'Unranked'} · {issuer.status}
+                  </div>
+                </div>
+                <StatusChip status={issuer.status} />
+              </div>
+            ) : (
+              <input className="input bg-ivory/60 cursor-not-allowed" value={f.submitted_by} readOnly />
+            )}
+          </Field>
           <Field label="Related PAR">
             <GlideSelect
               placeholder="· None ·"
@@ -370,6 +417,8 @@ export function HrNotesSection({ p }: { p: Personnel }) {
   const [showNew, setShowNew] = useState(false)
   const [newBody, setNewBody] = useState('')
   const [expanded, setExpanded] = useState<string | null>(null)
+  const [noteDelete, setNoteDelete] = useState<HrNoteRow | null>(null)
+  const [noteBusy, setNoteBusy] = useState(false)
 
   const canEdit = can('hr_notes.edit')
   const mine = notes.rows.filter((n) => n.personnel_id === p.id)
@@ -399,6 +448,14 @@ export function HrNotesSection({ p }: { p: Personnel }) {
     setEditing(null); setDraft('')
   }
 
+  const confirmRemoveNote = async () => {
+    if (!noteDelete || noteBusy) return
+    setNoteBusy(true)
+    await notes.remove(noteDelete.id)
+    setNoteBusy(false)
+    setNoteDelete(null)
+  }
+
   return (
     <SectionShell title="HR notes" canAdd={canEdit} onAdd={() => setShowNew(true)} addLabel="New note">
       <div className="rounded-lg bg-amberSoft/50 border border-amber/20 px-4 py-2.5 text-[12px] text-amber mb-4 flex items-center gap-2">
@@ -420,13 +477,23 @@ export function HrNotesSection({ p }: { p: Personnel }) {
           {mine.map((n) => {
             const revs = revisions.rows.filter((r) => r.note_id === n.id)
             return (
-              <div key={n.id} className="paper-doc rounded-xl p-5">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="text-[12px] text-muted">
-                    {n.author_name || 'HR'} · {formatDate(n.created_at?.slice(0, 10))}
-                    {n.updated_at !== n.created_at ? ' · edited' : ''}
+              <div key={n.id} className="card p-5">
+                <div className="flex items-center gap-3">
+                  <div className="w-8 h-8 rounded-full bg-amberSoft border border-amber/30 text-amber flex items-center justify-center text-[12px] font-semibold shrink-0">
+                    {(n.author_name || 'H').charAt(0).toUpperCase()}
                   </div>
-                  {canEdit && <button className="btn-ghost btn-sm" onClick={() => { setEditing(n); setDraft(n.body) }}><Pencil size={12} /></button>}
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[13px] font-medium text-ink truncate">{n.author_name || 'HR'}</div>
+                    <div className="text-[10.5px] font-mono uppercase tracking-wider text-muted">
+                      {formatDate(n.created_at?.slice(0, 10))}{n.updated_at !== n.created_at ? ' · edited' : ''}
+                    </div>
+                  </div>
+                  {canEdit && (
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button className="btn-ghost btn-sm" onClick={() => { setEditing(n); setDraft(n.body) }} title="Edit note"><Pencil size={12} /></button>
+                      <button className="btn-ghost btn-sm text-muted hover:text-red-500" onClick={() => setNoteDelete(n)} title="Delete note"><Trash2 size={12} /></button>
+                    </div>
+                  )}
                 </div>
                 {editing?.id === n.id ? (
                   <div className="mt-3">
@@ -437,19 +504,19 @@ export function HrNotesSection({ p }: { p: Personnel }) {
                     </div>
                   </div>
                 ) : (
-                  <p className="text-[13.5px] text-inkSoft mt-2 leading-relaxed whitespace-pre-wrap">{n.body}</p>
+                  <p className="text-[13.5px] text-inkSoft mt-3 leading-relaxed whitespace-pre-wrap">{n.body}</p>
                 )}
                 {revs.length > 0 && (
-                  <button className="mt-3 text-[11.5px] text-muted hover:text-ink flex items-center gap-1.5" onClick={() => setExpanded(expanded === n.id ? null : n.id)}>
+                  <button className="mt-3 inline-flex items-center gap-1.5 text-[10.5px] font-mono uppercase tracking-wider text-muted hover:text-ink transition-colors" onClick={() => setExpanded(expanded === n.id ? null : n.id)}>
                     <HistoryIcon size={11} /> {revs.length} previous version{revs.length > 1 ? 's' : ''}
                   </button>
                 )}
                 {expanded === n.id && (
-                  <div className="mt-2 space-y-2 border-l-2 border-line pl-3">
+                  <div className="mt-3 rounded-sm bg-ivory/60 border border-lineSoft p-3.5 space-y-3">
                     {revs.sort((a, b) => b.edited_at.localeCompare(a.edited_at)).map((r) => (
                       <div key={r.id} className="text-[12px]">
-                        <div className="text-muted">{r.edited_by_name} · {formatDate(r.edited_at?.slice(0, 10))}</div>
-                        <div className="text-inkSoft whitespace-pre-wrap">{r.body}</div>
+                        <div className="text-[10.5px] font-mono uppercase tracking-wider text-muted">{r.edited_by_name} · {formatDate(r.edited_at?.slice(0, 10))}</div>
+                        <div className="text-inkSoft whitespace-pre-wrap mt-0.5">{r.body}</div>
                       </div>
                     ))}
                   </div>
@@ -459,6 +526,14 @@ export function HrNotesSection({ p }: { p: Personnel }) {
           })}
         </div>
       )}
+      <ConfirmDialog
+        open={!!noteDelete}
+        onClose={() => setNoteDelete(null)}
+        onConfirm={confirmRemoveNote}
+        busy={noteBusy}
+        title="Delete HR note"
+        message="Delete this note? Its revision history will be removed too. This cannot be undone."
+      />
     </SectionShell>
   )
 }

@@ -480,15 +480,15 @@ export default function Dashboard() {
       <div className="card p-5">
         <div className="flex flex-wrap gap-x-8 gap-y-2 pb-4 border-b border-lineSoft/70">
           <div>
-            <span className="font-serif text-[22px] font-semibold tabular-nums">{org!.activeSubs.length}</span>
+            <span className="font-display text-[22px] font-semibold tabular-nums">{org!.activeSubs.length}</span>
             <span className="text-[11px] uppercase tracking-micro text-muted ml-2">active subdivisions</span>
           </div>
           <div>
-            <span className="font-serif text-[22px] font-semibold tabular-nums">{org!.totalMembers}</span>
+            <span className="font-display text-[22px] font-semibold tabular-nums">{org!.totalMembers}</span>
             <span className="text-[11px] uppercase tracking-micro text-muted ml-2">assigned members</span>
           </div>
           <div>
-            <span className="font-serif text-[22px] font-semibold tabular-nums">{org!.unmanned}</span>
+            <span className="font-display text-[22px] font-semibold tabular-nums">{org!.unmanned}</span>
             <span className="text-[11px] uppercase tracking-micro text-muted ml-2">without leadership</span>
           </div>
         </div>
@@ -552,7 +552,7 @@ export default function Dashboard() {
         >
           <div>
             <div className="text-[11px] font-semibold uppercase tracking-micro text-muted">Active sworn personnel</div>
-            <div className="font-serif text-[44px] font-semibold leading-none text-ink tabular-nums mt-2 group-hover:text-accent transition-colors">
+            <div className="font-display text-[44px] font-semibold leading-none text-ink tabular-nums mt-2 group-hover:text-accent transition-colors">
               {stats.activeSworn.length}
             </div>
             <div className="text-[12px] text-muted mt-2">commissioned officers on active duty</div>
@@ -565,7 +565,7 @@ export default function Dashboard() {
         >
           <div>
             <div className="text-[11px] font-semibold uppercase tracking-micro text-muted">Active cadets</div>
-            <div className="font-serif text-[44px] font-semibold leading-none text-ink tabular-nums mt-2 group-hover:text-accent transition-colors">
+            <div className="font-display text-[44px] font-semibold leading-none text-ink tabular-nums mt-2 group-hover:text-accent transition-colors">
               {stats.activeCadets.length}
             </div>
             <div className="text-[12px] text-muted mt-2">in cadet phase</div>

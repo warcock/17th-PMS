@@ -5,6 +5,7 @@ import { useAuth } from '../contexts/AuthContext'
 import { isDevelopmentMode } from '../lib/supabase'
 import { PageHeader, Modal } from '../components/ui'
 import FuseButton from '../components/FuseButton'
+import SpringCheck from '../components/SpringCheck'
 import { PERMISSIONS, USER_ROLES, computePermissions, usePermissionMatrix } from '../lib/permissions'
 import { ROLE_LABELS, ParType, PAR_TYPE_LABELS } from '../types'
 import { Download, Upload, RotateCcw, Database, ShieldCheck, FileJson, Check, ArrowRight } from 'lucide-react'
@@ -116,17 +117,31 @@ export default function Settings() {
       <section className="card p-6 mb-6">
         <div className="eyebrow mb-3">Enabled PAR categories</div>
         <div className="grid grid-cols-2 gap-2">
-          {(Object.keys(PAR_TYPE_LABELS) as ParType[]).map((t) => (
-            <label key={t} className="flex items-center gap-2.5 rounded-lg border border-lineSoft px-3.5 py-2.5 cursor-pointer hover:bg-ivory/40 transition-colors">
-              <input
-                type="checkbox"
-                checked={db.settings.parTypesEnabled.includes(t)}
-                onChange={() => toggleParType(t)}
-                className="accent-navy"
-              />
-              <span className="text-[13px] font-medium">{PAR_TYPE_LABELS[t]}</span>
-            </label>
-          ))}
+          {(Object.keys(PAR_TYPE_LABELS) as ParType[]).map((t) => {
+            const enabled = db.settings.parTypesEnabled.includes(t)
+            return (
+              <div
+                key={t}
+                className={`rounded-sm border px-3.5 py-2 transition-colors ${
+                  enabled ? 'border-accent/50 bg-accent/10' : 'border-lineSoft hover:bg-ivory/40'
+                }`}
+              >
+                <SpringCheck
+                  checked={enabled}
+                  onChange={() => toggleParType(t)}
+                  label={PAR_TYPE_LABELS[t]}
+                  color="rgb(var(--c-ink))"
+                  fillColor="rgb(var(--c-accent))"
+                  checkColor="rgb(var(--c-surface))"
+                  boxSize={16}
+                  boxRadius={5}
+                  fontSize={13}
+                  doneOpacity={1}
+                  strike="none"
+                />
+              </div>
+            )
+          })}
         </div>
       </section>
 

@@ -8,6 +8,7 @@ export type PersonnelStatus =
   | 'Inactive'
   | 'Resigned'
   | 'Terminated'
+  | 'Transferred'
   | 'Unknown'
 
 export type Severity = 'Minor' | 'Moderate' | 'Major' | 'Critical'
@@ -135,6 +136,11 @@ export interface DisciplinaryRecord {
   issuedOn: string // ISO
   status: DisciplineStatus
   notes: string
+  // formal strike-document fields · optional for legacy records
+  classification?: string
+  incidentDate?: string // ISO date the incident occurred
+  approvedBy?: string
+  expiresOn?: string // ISO date the penalty expires
   appeal: {
     filedOn: string
     outcome: string
@@ -151,6 +157,8 @@ export interface PersonnelDocument {
   size: string
   notes: string
   uploadedAt: string
+  /** Storage path in the personnel-docs bucket; empty for record-only entries. */
+  filePath?: string
 }
 
 export interface TrainingRecord {

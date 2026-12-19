@@ -130,7 +130,7 @@ export default function Sops() {
             <section key={num}>
               <div className="flex items-center gap-3 mb-3">
                 <BookOpen size={15} className="text-sage" />
-                <h2 className="font-serif text-[17px] font-semibold text-ink">Section {num}: {sec.title}</h2>
+                <h2 className="font-display text-[17px] font-semibold text-ink">Section {num}: {sec.title}</h2>
                 <span className="text-[11px] text-muted">{sec.items.length} {sec.items.length === 1 ? 'section' : 'sections'}</span>
               </div>
               <div className="space-y-2">
@@ -165,7 +165,7 @@ export default function Sops() {
       {!focused && (
         <div className="fixed inset-0 z-50 bg-paper/95 backdrop-blur flex items-center justify-center">
           <div className="text-center max-w-sm px-6">
-            <div className="font-serif text-[20px] font-semibold text-ink mb-2">SOP content hidden</div>
+            <div className="font-display text-[20px] font-semibold text-ink mb-2">SOP content hidden</div>
             <div className="text-[13px] text-muted">Restricted document — content is concealed while this window is unfocused.</div>
           </div>
         </div>

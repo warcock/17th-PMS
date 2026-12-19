@@ -140,6 +140,10 @@ const dRow = (d: DisciplinaryRecord) => ({
   issued_on: d.issuedOn,
   status: d.status,
   notes: d.notes,
+  classification: d.classification || '',
+  incident_date: d.incidentDate || null,
+  approved_by: d.approvedBy || '',
+  expires_on: d.expiresOn || null,
   appeal: d.appeal,
   created_at: d.createdAt,
 })
@@ -155,6 +159,10 @@ const dFrom = (r: any): DisciplinaryRecord => ({
   issuedOn: r.issued_on,
   status: r.status,
   notes: r.notes || '',
+  classification: r.classification || '',
+  incidentDate: r.incident_date || undefined,
+  approvedBy: r.approved_by || '',
+  expiresOn: r.expires_on || undefined,
   appeal: r.appeal || null,
   createdAt: r.created_at,
 })
@@ -167,6 +175,7 @@ const docRow = (d: PersonnelDocument) => ({
   size: d.size,
   notes: d.notes,
   uploaded_at: d.uploadedAt,
+  file_path: d.filePath || null,
 })
 
 const docFrom = (r: any): PersonnelDocument => ({
@@ -177,6 +186,7 @@ const docFrom = (r: any): PersonnelDocument => ({
   size: r.size || '·',
   notes: r.notes || '',
   uploadedAt: r.uploaded_at,
+  filePath: r.file_path || '',
 })
 
 const trRow = (t: TrainingRecord) => ({
