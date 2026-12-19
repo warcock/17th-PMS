@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 import { isDevelopmentMode } from '../lib/supabase'
 import DiscordAuthButton from '../components/DiscordAuthButton'
+import { withViewTransition } from '../lib/viewTransition'
 import {
   Landmark, Eye, EyeOff, ArrowLeft,
 } from 'lucide-react'
@@ -25,7 +26,7 @@ export default function Login() {
     setError('')
     try {
       await signIn(email || 'demo@sasp.local', password || 'demo')
-      navigate('/app')
+      withViewTransition(() => navigate('/app'))
     } catch (err: any) {
       setError(err.message || 'Sign-in failed')
     } finally {
@@ -149,7 +150,7 @@ export default function Login() {
                 No Supabase credentials configured. You can enter with any credentials · the demo workspace loads with seeded roster data stored locally in this browser.
               </p>
               <button
-                onClick={async () => { await signIn('demo@sasp.local', 'demo'); navigate('/app') }}
+                onClick={async () => { await signIn('demo@sasp.local', 'demo'); withViewTransition(() => navigate('/app')) }}
                 className="text-[12.5px] font-semibold text-amber underline underline-offset-2 hover:text-ink transition-colors"
               >
                 Enter demo workspace →

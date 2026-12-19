@@ -70,19 +70,7 @@
     scroll-padding-top: 4.5rem;
   }
 
-  /* staff-chip morph · landing header chip → dashboard shell expands from it */
-  ::view-transition-group(staff-chip) {
-    animation-duration: 550ms;
-    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
-  }
-  ::view-transition-old(staff-chip) {
-    animation: vt-chip-out 0.2s ease-in both;
-  }
-  ::view-transition-new(staff-chip) {
-    animation: vt-chip-in 0.45s ease 0.1s both;
-  }
-  @keyframes vt-chip-out { to { opacity: 0; } }
-  @keyframes vt-chip-in { from { opacity: 0; } }
+  /* public-site page transitions · plain crossfade via withViewTransition() */
 
   body {
     @apply m-0 bg-paper text-ink font-sans antialiased;
@@ -189,16 +177,6 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .rv { opacity: 1; transform: none; transition: none; }
-    .hero-zoom { animation: none !important; transform: none !important; }
-  }
-
-  /* landing hero · slow settle on the backdrop photo */
-  .hero-zoom {
-    animation: heroZoom 7s cubic-bezier(0.22, 0.61, 0.36, 1) both;
-  }
-  @keyframes heroZoom {
-    from { transform: scale(1.06); }
-    to { transform: scale(1); }
   }
 
   /* view transitions · page morph on route change */
@@ -542,4 +520,118 @@
   .orbit-face {
     animation: none;
   }
+}
+
+/* ─── Public landing · cinematic institutional theme ────────────────────────
+   Scoped tokens so the landing page keeps its own near-black identity while
+   the internal app keeps the shared theme variables. */
+.lp {
+  --lp-bg: #080a0f;
+  --lp-bg2: #0c1017;
+  --lp-panel: #10151f;
+  --lp-line: rgba(148, 163, 184, 0.14);
+  --lp-line2: rgba(148, 163, 184, 0.07);
+  --lp-text: #ece8df;
+  --lp-dim: #a3adbb;
+  --lp-faint: #66707e;
+  --lp-accent: #8fb0d4;
+  background: var(--lp-bg);
+  color: var(--lp-text);
+}
+
+.lp-bg { background: var(--lp-bg); }
+.lp-bg2 { background: var(--lp-bg2); }
+.lp-panel { background: var(--lp-panel); }
+.lp-hairline { border-color: var(--lp-line); }
+.lp-hairline2 { border-color: var(--lp-line2); }
+.lp-text { color: var(--lp-text); }
+.lp-dim { color: var(--lp-dim); }
+.lp-faint { color: var(--lp-faint); }
+.lp-accent { color: var(--lp-accent); }
+.lp-accent-bg { background: var(--lp-accent); }
+
+/* entrance reveals · elements mount hidden and receive .in when ready */
+.hp {
+  opacity: 0;
+  transform: translateY(26px);
+  transition:
+    opacity 0.9s cubic-bezier(0.22, 0.61, 0.36, 1),
+    transform 0.9s cubic-bezier(0.22, 0.61, 0.36, 1);
+  will-change: opacity, transform;
+}
+.hp.in { opacity: 1; transform: none; }
+
+/* masked headline lines · rise out of an overflow-hidden clip */
+.hp-mask {
+  display: block;
+  overflow: hidden;
+  padding-bottom: 0.24em;
+  margin-bottom: -0.24em;
+}
+.hp-mask > span {
+  display: block;
+  white-space: nowrap;
+  transform: translateY(112%);
+  transition: transform 0.95s cubic-bezier(0.19, 1, 0.22, 1);
+  will-change: transform;
+}
+.hp-mask.in > span { transform: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .hp, .hp-mask > span { opacity: 1 !important; transform: none !important; transition: none !important; }
+}
+
+/* intro overlay · wordmark assembly */
+.in-word {
+  font-family: 'Archivo', 'Inter', ui-sans-serif, system-ui, sans-serif;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+.in-ch {
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: bottom;
+  padding-bottom: 0.06em;
+  margin-bottom: -0.06em;
+}
+.in-ch > span {
+  display: inline-block;
+  transform: translateY(115%);
+  will-change: transform;
+}
+.in-mark, .in-mark-ring, .in-sub { opacity: 0; }
+
+/* scroll cue · thin rule that draws downward */
+.lp-scroll-line {
+  position: relative;
+  width: 1px;
+  height: 56px;
+  background: rgba(236, 232, 223, 0.18);
+  overflow: hidden;
+}
+.lp-scroll-line::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: -40%;
+  width: 100%;
+  height: 40%;
+  background: var(--lp-accent);
+  animation: lp-scroll-drop 2.2s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+}
+@keyframes lp-scroll-drop {
+  0% { top: -40%; }
+  60%, 100% { top: 110%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lp-scroll-line::after { animation: none; top: 30%; }
+}
+
+/* oversized ghost index numeral used in section headers */
+.lp-index {
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-size: 11px;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  color: var(--lp-faint);
 }

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, Navigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 import { isDevelopmentMode, supabase } from '../lib/supabase'
 import { fetchApplicantDashboard, recheckDiscordMembership, applicantUpdateNotice } from '../lib/discord'
+import { withViewTransition } from '../lib/viewTransition'
 import DiscordAuthButton from '../components/DiscordAuthButton'
 import {
   ApplicantDashboard,
@@ -18,6 +19,16 @@ import {
   AlertCircle, ArrowLeft, CalendarDays, CheckCircle2, Clock, ExternalLink, FileText,
   Landmark, LogOut, RefreshCw, UserCheck,
 } from 'lucide-react'
+
+/** Personnel belong in the staff system · bounced there through the same
+ *  view transition the public site uses for page changes. */
+function ToStaffDashboard() {
+  const navigate = useNavigate()
+  useEffect(() => {
+    withViewTransition(() => navigate('/app', { replace: true }))
+  }, [navigate])
+  return null
+}
 
 function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return '·'
@@ -270,7 +281,7 @@ export default function Recruitment() {
   const isLinkedPersonnel = (!!profile.personnel_id && profile.personnel_separated !== true) || eligibility?.reason === 'personnel'
   // Personnel belong in the staff system — the applicant portal (and its
   // schedule notices) is for non-personnel applicants only.
-  if (userProfile) return <Navigate to="/app" replace />
+  if (userProfile) return <ToStaffDashboard />
   // Staged schedule visibility for non-personnel:
   //   0 · awaiting review (or no approved application) → no calendar
   //   1 · accepted / interviewee → interview events only

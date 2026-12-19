@@ -10,7 +10,7 @@ begin;
 
 -- ─── Subdivisions ───
 insert into public.subdivisions (id, name, status) values ('sub-hsiu', 'HSIU', 'Active') on conflict (id) do nothing;
-insert into public.subdivisions (id, name, status) values ('sub-marines', 'Marines', 'Active') on conflict (id) do nothing;
+insert into public.subdivisions (id, name, status) values ('sub-marines', 'K9', 'Active') on conflict (id) do nothing;
 insert into public.subdivisions (id, name, status) values ('sub-mbu', 'MBU', 'Active') on conflict (id) do nothing;
 insert into public.subdivisions (id, name, status) values ('sub-fish-and-game', 'Fish and Game', 'Active') on conflict (id) do nothing;
 insert into public.subdivisions (id, name, status) values ('sub-ia', 'IA', 'Active') on conflict (id) do nothing;

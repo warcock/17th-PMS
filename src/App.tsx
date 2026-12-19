@@ -1,6 +1,10 @@
 import { BrowserRouter as Router, Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom'
 import { useEffect } from 'react'
 import Lenis from 'lenis'
+import gsap from 'gsap'
+import { ScrollTrigger } from 'gsap/ScrollTrigger'
+
+gsap.registerPlugin(ScrollTrigger)
 import { withViewTransition } from './lib/viewTransition'
 import { AuthProvider, useAuth } from './contexts/AuthContext'
 import { DatabaseProvider, useDatabase } from './lib/store'
@@ -144,6 +148,14 @@ function RequirePerm({ perm, children }: { perm: string; children: React.ReactNo
 const PUBLIC_PATHS = ['/', '/apply', '/login', '/recruitment', '/auth']
 const isPublicPath = (p: string) => PUBLIC_PATHS.some((x) => (x === '/' ? p === '/' : p === x || p.startsWith(x + '/')))
 
+// public navigations always land at the top · without this the incoming page
+// inherits the old scroll offset and the view transition captures a jump
+function resetPublicScroll() {
+  const lenis = (window as unknown as { __lenis?: { scrollTo: (t: number, o?: { immediate?: boolean }) => void } }).__lenis
+  if (lenis) lenis.scrollTo(0, { immediate: true })
+  else window.scrollTo(0, 0)
+}
+
 function ViewTransitionLinks() {
   const navigate = useNavigate()
   const { pathname } = useLocation()
@@ -157,11 +169,13 @@ function ViewTransitionLinks() {
       if (!href.startsWith('/') || href.startsWith('//')) return
       if (a.target && a.target !== '_self') return
       if (a.hasAttribute('download')) return
-      // only morph between public pages · entering the internal system
-      // (or moving around inside it) stays instant
-      if (!isPublicPath(href)) { e.preventDefault(); navigate(href); return }
       e.preventDefault()
-      withViewTransition(() => navigate(href))
+      // every internal navigation from a public page morphs · the listener is
+      // only active on public routes, so moves inside the staff system stay instant
+      withViewTransition(() => {
+        resetPublicScroll()
+        navigate(href)
+      })
     }
     document.addEventListener('click', onClick, true)
     return () => document.removeEventListener('click', onClick, true)
@@ -177,6 +191,7 @@ function PublicThemeSync() {
     const html = document.documentElement
     if (isPublicPath(pathname)) {
       html.classList.add('dark')
+      resetPublicScroll()
     } else {
       const saved = localStorage.getItem('sasp-theme')
       const dark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -193,13 +208,16 @@ function App() {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
     const lenis = new Lenis({ lerp: 0.09, wheelMultiplier: 0.9 })
     ;(window as unknown as { __lenis?: Lenis }).__lenis = lenis
-    let raf = 0
-    const loop = (t: number) => { lenis.raf(t); raf = requestAnimationFrame(loop) }
-    raf = requestAnimationFrame(loop)
+    // keep GSAP ScrollTrigger in sync with Lenis' smoothed scroll position
+    lenis.on('scroll', ScrollTrigger.update)
+    const tick = (t: number) => lenis.raf(t * 1000)
+    gsap.ticker.add(tick)
+    gsap.ticker.lagSmoothing(0)
     return () => {
-      cancelAnimationFrame(raf)
+      gsap.ticker.remove(tick)
       lenis.destroy()
       delete (window as unknown as { __lenis?: Lenis }).__lenis
+      ScrollTrigger.getAll().forEach((st) => st.kill())
     }
   }, [])
 

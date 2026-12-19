@@ -359,7 +359,7 @@ export function emptyDatabase(): Database {
     vacantPositions: [],
     audit: [],
     settings: {
-      subdivisions: ['SWAT', 'MBU', 'HR', 'IA', 'AIR-1', 'HSIU', 'Marines'],
+      subdivisions: ['SWAT', 'MBU', 'HR', 'IA', 'AIR-1', 'HSIU', 'K9'],
       parTypesEnabled: ['loa', 'transfer', 'resignation', 'promotion', 'demotion', 'suspension', 'termination', 'reinstatement', 'other'],
       requireSecondApproval: false,
     },
